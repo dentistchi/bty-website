@@ -144,13 +144,15 @@ export function funnelIsComplete(f: AnnouncementFunnel): boolean {
  * ★ BTY AUDIENCE MEMBERSHIP DOES NOT PROVE TEAMS SOURCE ACCESS.
  *
  * The source may be a private-channel post. Being selected into a BTY audience says the Host chose
- * you; it says nothing about whether Teams would let you read the original. So the captured message
- * body is NEVER projected to a recipient — they see the Host's own framing instead, which the Host
- * wrote knowing who would read it.
+ * you; it says nothing about whether Teams would let you read the original. The personal capture
+ * body is never projected to a recipient. A newly created Track can instead contain an
+ * explicit shared-message snapshot: the sender is told that selected-message content will be
+ * shared with the chosen people. Historical captures never gain that permission retroactively.
  *
  * The link is included when present because TEAMS remains the authority on it: an `Open in Teams`
  * URL opens Teams, and Teams decides whether that person may see the message. Handing over the
- * BODY would bypass that decision; handing over the LINK defers to it.
+ * raw personal-capture BODY would bypass that decision; handing over the LINK defers to it. A
+ * deliberately shared announcement snapshot has its own separate, explicit audience authority.
  *
  * Internal Microsoft identifiers never cross this line either — tenant, conversation, channel and
  * chat ids, and the capture's external key, are provenance for BTY, not content for a person.
@@ -168,6 +170,10 @@ export type RecipientProjection = TrackingEvidence & {
    */
   readonly recipientId: string;
   readonly hostFraming: string;
+  /** Snapshot explicitly shared with this frozen Track audience; never a personal capture preview. */
+  readonly sharedSourceText: string | null;
+  /** This recipient's own first canonical written response, not another person's conversation. */
+  readonly responseText: string | null;
   readonly hostDisplay: string | null;
   readonly sourceUrl: string | null;
   readonly response: AnnouncementResponse | null;
@@ -214,6 +220,8 @@ export function projectForRecipient(row: {
   responseSubmittedAt?: unknown;
   recipientId?: unknown;
   hostFraming: string;
+  sharedSourceText?: unknown;
+  responseText?: unknown;
   hostDisplay?: unknown;
   sourceUrl?: unknown;
   response?: unknown;
@@ -231,6 +239,8 @@ export function projectForRecipient(row: {
     responseSubmittedAt: typeof row.responseSubmittedAt === "string" ? row.responseSubmittedAt : null,
     recipientId: typeof row.recipientId === "string" ? row.recipientId : "",
     hostFraming: row.hostFraming,
+    sharedSourceText: typeof row.sharedSourceText === "string" ? row.sharedSourceText : null,
+    responseText: typeof row.responseText === "string" ? row.responseText : null,
     hostDisplay: typeof row.hostDisplay === "string" && row.hostDisplay.trim() ? row.hostDisplay.trim() : null,
     sourceUrl: safeSourceUrl(row.sourceUrl),
     response: isAnnouncementResponse(row.response) ? row.response : null,

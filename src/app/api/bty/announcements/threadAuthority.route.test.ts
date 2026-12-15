@@ -159,6 +159,14 @@ describe("★ 3-5 — a refusal cannot be told apart from a thread that does not
 /* ────────────────────────  MESSAGE VALIDITY / IDEMPOTENCY  ──────────────────────── */
 
 describe("★ 10, 13 — refusals and duplicates", () => {
+  it("a closed announcement stays readable but cannot accept a new reply", async () => {
+    postThreadMessage.mockResolvedValue({ ok: false, reason: "closed" });
+    const response = await POST({ body: "A late reply" });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ ok: false, code: "closed" });
+    expect((await GET()).status).toBe(200);
+  });
+
   it("empty is 400 and too long is 400", async () => {
     postThreadMessage.mockResolvedValue({ ok: false, reason: "empty_message" });
     expect((await POST({ body: "   " })).status).toBe(400);

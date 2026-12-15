@@ -174,3 +174,26 @@ describe("the item-kind vocabulary is closed", () => {
     }
   });
 });
+
+describe("modern recipient dismissal uses canonical evidence", () => {
+  const evidence = { trackingMode: "response" as const, openedAt: null, acknowledgedAt: null, responseSubmittedAt: null };
+  it("legacy response shadow and acknowledgment cannot settle a required response", () => {
+    expect(recipientTodayAction({ response: "ACKNOWLEDGED", unreadCount: 0, trackingEvidence: { ...evidence, acknowledgedAt: "now" } }))
+      .toEqual({ removable: false, blocker: "needs_response" });
+  });
+  it("a submitted response is removable without a legacy shadow, until an unread Host reply arrives", () => {
+    expect(recipientTodayAction({ response: null, unreadCount: 0, trackingEvidence: { ...evidence, responseSubmittedAt: "now" } }))
+      .toEqual({ removable: true, blocker: null });
+    expect(recipientTodayAction({ response: null, unreadCount: 1, trackingEvidence: { ...evidence, responseSubmittedAt: "now" } }))
+      .toEqual({ removable: false, blocker: "unread" });
+  });
+  it("acknowledgment mode requires its acknowledgment, independently of written or shadow responses", () => {
+    const acknowledgment = { ...evidence, trackingMode: "acknowledgment" as const, responseSubmittedAt: "now" };
+    expect(recipientTodayAction({ response: "ACKNOWLEDGED", unreadCount: 0, trackingEvidence: acknowledgment }).removable).toBe(false);
+    expect(recipientTodayAction({ response: null, unreadCount: 0, trackingEvidence: { ...acknowledgment, acknowledgedAt: "now" } }).removable).toBe(true);
+  });
+  it("legacy mode keeps its original first-response rule", () => {
+    expect(recipientTodayAction({ response: "QUESTION", unreadCount: 0, trackingEvidence: { ...evidence, trackingMode: null } }).removable).toBe(true);
+    expect(recipientTodayAction({ response: null, unreadCount: 0, trackingEvidence: { ...evidence, trackingMode: null, responseSubmittedAt: "now" } }).removable).toBe(false);
+  });
+});

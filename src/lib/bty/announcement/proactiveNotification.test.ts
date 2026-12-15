@@ -14,7 +14,7 @@ const rpc = vi.fn();
 const resolveDisplayNames = vi.fn();
 const getBotFrameworkToken = vi.fn();
 const createOneOnOneConversation = vi.fn();
-const sendProactiveMessage = vi.fn();
+const sendProactiveCard = vi.fn();
 const binding = { select: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(), maybeSingle: vi.fn() };
 const from = vi.fn(() => binding);
 
@@ -22,13 +22,16 @@ vi.mock("@/lib/bty/announcement/recipientDisplayName.server", () => ({ resolveDi
 vi.mock("@/lib/bty/teams/botToken.server", () => ({ getBotFrameworkToken }));
 vi.mock("@/lib/bty/teams/proactiveConversation.server", () => ({
   createOneOnOneConversation,
-  sendProactiveMessage,
+  sendProactiveCard,
 }));
 
 const TENANT = "10110d5c-bd30-467e-9912-e44e67777647";
 const AAD = "f5767307-f693-4f8c-8e6c-5fb8a256b895";
 const OWNER = "81f08aa1-44a2-40b1-9190-7866151461a7";
 const RECIP = "aaaaaaaa-0000-0000-0000-000000000001";
+const ANNOUNCEMENT = "bbbbbbbb-0000-4000-8000-000000000001";
+const SOURCE = "https://teams.microsoft.com/l/message/19%3Achat/123";
+const RECIPIENT_ROW = { user_id: "linked-user", announcement_id: ANNOUNCEMENT, bty_tracked_announcements: { tracking_mode: "response", bty_action_captures: { source_url: SOURCE } } };
 const URL_ = "https://smba.example.net/amer/10110d5c/";
 const FRAMING = "Please read this before Friday.";
 
@@ -75,8 +78,8 @@ beforeEach(() => {
   resolveDisplayNames.mockResolvedValue(new Map([[OWNER, "Dr. Chi"]]));
   getBotFrameworkToken.mockResolvedValue({ ok: true, token: "tok" });
   createOneOnOneConversation.mockResolvedValue({ ok: true, conversationId: "19:conv@personal" });
-  sendProactiveMessage.mockResolvedValue({ ok: true });
-  binding.maybeSingle.mockResolvedValue({ data: { user_id: "linked-user" }, error: null });
+  sendProactiveCard.mockResolvedValue({ ok: true });
+  binding.maybeSingle.mockResolvedValue({ data: RECIPIENT_ROW, error: null });
 });
 
 const called = (fn: string) => rpc.mock.calls.filter((c) => c[0] === fn);
@@ -87,7 +90,7 @@ describe("J — the credential is allowed to be absent, and Track survives it", 
     const r = await notify();
     expect(r).toEqual({ ok: false, reason: "credential_missing" });
     expect(createOneOnOneConversation).not.toHaveBeenCalled();
-    expect(sendProactiveMessage).not.toHaveBeenCalled();
+    expect(sendProactiveCard).not.toHaveBeenCalled();
     expect(called("bty_confirm_recipient_notification")).toHaveLength(0);
   });
 
@@ -102,13 +105,13 @@ describe("J — the credential is allowed to be absent, and Track survives it", 
     for (const fail of [
       () => getBotFrameworkToken.mockResolvedValue({ ok: false, reason: "credential_missing" }),
       () => createOneOnOneConversation.mockResolvedValue({ ok: false, failure: "not_installed", ambiguous: false }),
-      () => sendProactiveMessage.mockResolvedValue({ ok: false, failure: "unreachable", ambiguous: true }),
+      () => sendProactiveCard.mockResolvedValue({ ok: false, failure: "unreachable", ambiguous: true }),
     ]) {
       vi.clearAllMocks();
       rpc.mockImplementation(claimRpc);
       getBotFrameworkToken.mockResolvedValue({ ok: true, token: "tok" });
       createOneOnOneConversation.mockResolvedValue({ ok: true, conversationId: "19:c" });
-      sendProactiveMessage.mockResolvedValue({ ok: true });
+      sendProactiveCard.mockResolvedValue({ ok: true });
       fail();
       await notify();
       const written = rpc.mock.calls.map((c) => c[0]);
@@ -124,7 +127,7 @@ describe("H — at most once, and a failure stays retryable", () => {
     expect(r).toEqual({ ok: true, conversationId: "19:conv@personal", reused: false });
     const order = rpc.mock.calls.map((c) => c[0]);
     expect(order.indexOf("bty_confirm_recipient_notification")).toBeGreaterThan(order.indexOf("bty_begin_recipient_notification"));
-    expect(sendProactiveMessage).toHaveBeenCalledTimes(1);
+    expect(sendProactiveCard).toHaveBeenCalledTimes(1);
   });
 
   it("an already-notified recipient sends NOTHING on a second attempt", async () => {
@@ -135,17 +138,17 @@ describe("H — at most once, and a failure stays retryable", () => {
     const r = await notify();
     expect(r).toEqual({ ok: false, reason: "already_notified" });
     expect(getBotFrameworkToken).not.toHaveBeenCalled();
-    expect(sendProactiveMessage).not.toHaveBeenCalled();
+    expect(sendProactiveCard).not.toHaveBeenCalled();
   });
 
   it("a send failure leaves notified_at unwritten, so the next attempt still sends", async () => {
     // Definitive: the message provably was not accepted, so the lease is freed for an
     // immediate retry rather than being left to expire.
-    sendProactiveMessage.mockResolvedValueOnce({ ok: false, failure: "invalid_request", ambiguous: false });
+    sendProactiveCard.mockResolvedValueOnce({ ok: false, failure: "invalid_request", ambiguous: false });
     expect(await notify()).toEqual({ ok: false, reason: "invalid_request" });
     expect(called("bty_confirm_recipient_notification")).toHaveLength(0);
 
-    sendProactiveMessage.mockResolvedValue({ ok: true });
+    sendProactiveCard.mockResolvedValue({ ok: true });
     expect((await notify()).ok).toBe(true);
     expect(called("bty_confirm_recipient_notification")).toHaveLength(1);
   });
@@ -153,7 +156,7 @@ describe("H — at most once, and a failure stays retryable", () => {
   it("a conversation created but not sent to is REMEMBERED, so the retry reuses it", async () => {
     // The thread exists in Teams the moment Teams says so. Forgetting it because the message
     // failed would orphan a real conversation and open a second one on the retry.
-    sendProactiveMessage.mockResolvedValue({ ok: false, failure: "throttled", ambiguous: false });
+    sendProactiveCard.mockResolvedValue({ ok: false, failure: "throttled", ambiguous: false });
     await notify();
     expect(called("bty_confirm_teams_conversation_created")).toHaveLength(1);
     expect(called("bty_confirm_teams_conversation_created")[0][1]).toEqual({
@@ -194,7 +197,7 @@ describe("J — routing may never be improvised", () => {
   it("every outbound call uses the coordinate stored on the Track, never a constant", async () => {
     await notify();
     expect(createOneOnOneConversation).toHaveBeenCalledWith(expect.objectContaining({ serviceUrl: URL_ }));
-    expect(sendProactiveMessage).toHaveBeenCalledWith(expect.objectContaining({ serviceUrl: URL_ }));
+    expect(sendProactiveCard).toHaveBeenCalledWith(expect.objectContaining({ serviceUrl: URL_ }));
   });
 
   it("a non-owner is refused exactly like a missing row", async () => {
@@ -253,42 +256,42 @@ describe("F — the message itself", () => {
   const msg = (over: Partial<Parameters<typeof buildProactiveMessage>[0]> = {}) =>
     buildProactiveMessage({ hostName: "Dr. Chi", hostFraming: FRAMING, ...over });
 
-  it("answers who is asking and what they want — and points nowhere", async () => {
-    /*
-      The "Open BTY" link was removed on real-iPhone evidence: a BTY-owned URL tapped inside Teams
-      leaves the client before BTY is evaluated, landing the person in a browser on a signed-out
-      page. There is no bot-side way into the personal app, so the message states the ask and stops.
-    */
+  it("answers who is asking and what they want, and names the app response step", async () => {
     const t = msg();
     expect(t).toContain("Dr. Chi");
     expect(t).toContain(FRAMING);
     expect(t).not.toContain("http");
-    expect(t).not.toContain("Open BTY");
+    expect(t).toContain("Open the request in BTY to reply");
+    expect(t).toContain("Replies typed in this chat are not submitted");
   });
 
   it("never carries the captured source message body", async () => {
     await notify();
-    const sentText = sendProactiveMessage.mock.calls[0][0].text;
+    const sentText = JSON.stringify(sendProactiveCard.mock.calls[0][0].card);
     expect(sentText).toContain(FRAMING);
-    // `begin` returns the Host's framing and nothing from the tracked message; the sender has no
-    // access to a source body at all, which is what makes republishing structurally impossible.
+    // The extra owner-scoped read loads only the source URL, never a private source body.
+    expect(binding.select).toHaveBeenCalledWith(expect.not.stringContaining("preview_text"));
+    expect(sentText).toContain(SOURCE);
+    expect(sentText).toContain(ANNOUNCEMENT);
     const beginArgs = called("bty_begin_recipient_notification")[0][1];
     expect(Object.keys(beginArgs)).toEqual(["p_recipient_id", "p_owner_user_id"]);
   });
 
   it("sends an unlinked recipient a generic Teams sign-in notice", async () => {
-    binding.maybeSingle.mockResolvedValue({ data: { user_id: null }, error: null });
+    binding.maybeSingle.mockResolvedValue({ data: { ...RECIPIENT_ROW, user_id: null }, error: null });
     expect((await notify()).ok).toBe(true);
     expect(from).toHaveBeenCalledWith("bty_tracked_announcement_recipients");
     expect(binding.eq.mock.calls).toEqual([
       ["id", RECIP],
       ["bty_tracked_announcements.owner_user_id", OWNER],
     ]);
-    const sentText = sendProactiveMessage.mock.calls[0][0].text;
+    const sentText = JSON.stringify(sendProactiveCard.mock.calls[0][0].card);
     expect(sentText).toContain("Continue with Microsoft");
     expect(sentText).not.toContain(FRAMING);
     expect(sentText).not.toContain("Dr. Chi");
-    expect(sentText).not.toContain("http");
+    expect(sentText).not.toContain(SOURCE);
+    expect(sentText).toContain("Open BTY and sign in");
+    expect(sentText).toContain(ANNOUNCEMENT);
     expect(resolveDisplayNames).not.toHaveBeenCalled();
   });
 
@@ -297,13 +300,13 @@ describe("F — the message itself", () => {
     expect(await notify()).toEqual({ ok: false, reason: "begin_failed" });
     expect(called("bty_release_recipient_notification_claim")).toHaveLength(1);
     expect(getBotFrameworkToken).not.toHaveBeenCalled();
-    expect(sendProactiveMessage).not.toHaveBeenCalled();
+    expect(sendProactiveCard).not.toHaveBeenCalled();
   });
 
   it("builds NO Got it / Question / Need help controls", async () => {
     await notify();
-    const activity = JSON.stringify(sendProactiveMessage.mock.calls[0][0]);
-    for (const dupe of ["Got it", "I have a question", "I need help", "ACKNOWLEDGED", "HELP_NEEDED", "suggestedActions", "attachments"]) {
+    const activity = JSON.stringify(sendProactiveCard.mock.calls[0][0]);
+    for (const dupe of ["Got it", "I have a question", "I need help", "ACKNOWLEDGED", "HELP_NEEDED", "suggestedActions", "Action.Submit", "Action.Execute"]) {
       expect(activity, dupe).not.toContain(dupe);
     }
   });
@@ -317,6 +320,6 @@ describe("F — the message itself", () => {
   it("is bounded, so a long framing cannot produce an unsendable activity", () => {
     const t = msg({ hostFraming: "x".repeat(5000) });
     expect(t.length).toBeLessThanOrEqual(1400);
-    expect(t.endsWith("…")).toBe(true);
+    expect(t).toContain("Replies typed in this chat are not submitted");
   });
 });

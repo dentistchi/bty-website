@@ -33,6 +33,11 @@ function stubBrief(brief: unknown | "fail") {
         if (brief === "fail") return new Response("{}", { status: 500 });
         return new Response(JSON.stringify(brief), { status: 200 });
       }
+      // The reminder waits for both owned inputs. An unknown announcement response must
+      // not be treated as an empty inbox when deciding whether to cancel an alarm.
+      if (url === "/api/bty/announcements/mine") {
+        return new Response(JSON.stringify({ ok: true, items: [] }), { status: 200 });
+      }
       return new Response(JSON.stringify({}), { status: 200 });
     }),
   );

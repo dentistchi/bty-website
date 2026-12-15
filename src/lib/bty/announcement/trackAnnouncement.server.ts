@@ -4,13 +4,14 @@ import { resolveTeamsCaptureSource, type TeamsCaptureInput } from "@/domain/acti
 import { normalizeHostFraming } from "@/domain/announcement/trackedAnnouncement";
 import { resolveBtyUserFromMicrosoftIdentity } from "@/lib/bty/identity-link/microsoftIdentityLink.server";
 import { graphConfigFromEnv, getGraphAppToken, probeRecipientEligibility } from "@/lib/bty/microsoft/graphDirectory.server";
+import { SHARED_SOURCE_TEXT_MAX } from "@/domain/teams/trackAnnouncementContent";
 
 export type RecipientCheckFailure =
   | "config" | "tenant_mismatch" | "identity_lookup" | "token" | "permission" | "directory" | "timeout";
 
 export type TrackResult =
   | { ok: true; announcementId: string; count: number; alreadyExisted: boolean }
-  | { ok: false; reason: "invalid_framing" | "invalid_tracking_mode" | "invalid_actor" | "invalid_recipients" | "recipient_check_unavailable" | "zero_recipients" | "capture_failed" | "track_failed"; checkFailure?: RecipientCheckFailure };
+  | { ok: false; reason: "invalid_framing" | "invalid_shared_content" | "invalid_tracking_mode" | "invalid_actor" | "invalid_recipients" | "recipient_check_unavailable" | "zero_recipients" | "capture_failed" | "track_failed"; checkFailure?: RecipientCheckFailure };
 
 function unavailableRecipients(checkFailure: RecipientCheckFailure): TrackResult {
   // Fixed stages only. Message text, directory IDs and credentials stay out of logs.
@@ -31,11 +32,18 @@ export async function trackAnnouncement(admin: SupabaseClient, params: {
   pickedRaw: unknown;
   serviceUrl?: string | null;
   trackingMode?: TrackingMode;
+  /** Explicitly shared selected-message snapshot. Undefined preserves legacy v1/v2 callers. */
+  sharedSourceText?: string | null;
 }): Promise<TrackResult> {
   const hostFraming = normalizeHostFraming(params.hostFramingRaw);
   if (!hostFraming) return { ok: false, reason: "invalid_framing" };
   if (params.trackingMode !== "acknowledgment" && params.trackingMode !== "response")
     return { ok: false, reason: "invalid_tracking_mode" };
+  const sharesSource = params.sharedSourceText !== undefined;
+  if (sharesSource && params.sharedSourceText !== null &&
+    (typeof params.sharedSourceText !== "string" || params.sharedSourceText.length > SHARED_SOURCE_TEXT_MAX)) {
+    return { ok: false, reason: "invalid_shared_content" };
+  }
   const source = resolveTeamsCaptureSource(params.capture);
   if (!source.ok) return { ok: false, reason: "capture_failed" };
   const raw = typeof params.pickedRaw === "string" ? params.pickedRaw.split(",") : params.pickedRaw;
@@ -56,7 +64,12 @@ export async function trackAnnouncement(admin: SupabaseClient, params: {
     p_tracking_mode: params.trackingMode,
     p_service_url: params.serviceUrl ?? null,
   };
-  let { data, error } = await admin.rpc("bty_track_announcement_v1", request);
+  const sharedContent = sharesSource ? { p_shared_source_text: params.sharedSourceText?.trim() || null } : {};
+  let { data, error } = await admin.rpc(sharesSource ? "bty_track_announcement_v3" : "bty_track_announcement_v1", {
+    ...request,
+    ...sharedContent,
+    ...(sharesSource ? { p_preverified_unlinked_oids: [] } : {}),
+  });
   if (/invalid_recipients/.test(error?.message ?? "")) {
     const tenantId = params.capture.tenant_id.trim().toLowerCase();
     const unlinked: string[] = [];
@@ -103,8 +116,9 @@ export async function trackAnnouncement(admin: SupabaseClient, params: {
       if (deadline.aborted) return unavailableRecipients("timeout");
       // The SQL writer re-resolves current BTY identity and verifies the proof
       // IDs are among the selected recipients before creating any rows.
-      ({ data, error } = await admin.rpc("bty_track_announcement_v2", {
+      ({ data, error } = await admin.rpc(sharesSource ? "bty_track_announcement_v3" : "bty_track_announcement_v2", {
         ...request,
+        ...sharedContent,
         p_preverified_unlinked_oids: unlinked,
       }));
     }

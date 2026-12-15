@@ -30,6 +30,8 @@ export const PEOPLE_PICKER_CURRENT_CONTEXT = "graph.microsoft.com/users?scope=cu
 
 export const TRACK_FIELD_FRAMING = "hostFraming" as const;
 export const TRACK_FIELD_RECIPIENTS = "recipients" as const;
+/** Distinguishes a form that showed the source-sharing disclosure from an already-open old form. */
+export const TRACK_SHARED_CONTENT_DISCLOSURE_VERSION = 1;
 
 /**
  * The dialog Teams renders for `composeExtension/fetchTask` on the Track command.
@@ -58,21 +60,31 @@ export function trackDialogCard(locale: "en" | "ko" = "en", retry?: {
         version: "1.4",
         body: [
           ...(validationMessage ? [{ type: "TextBlock", text: validationMessage, color: "Attention", wrap: true }] : []),
+          { type: "TextBlock", wrap: true,
+            text: locale === "ko" ? "선택한 메시지와 추가 안내가 BTY에서 선택한 사람들에게 공유됩니다."
+              : "The selected message and your note will be shared with the people you choose in BTY." },
           { type: "Input.ChoiceSet", id: "trackingMode", style: "expanded", isMultiSelect: false, isRequired: true,
             label: locale === "ko" ? "어떤 확인이 필요한가요? (필수)" : "What do you need? (required)",
             ...(retry?.trackingMode ? { value: retry.trackingMode } : {}),
             errorMessage: locale === "ko" ? "추적 방식을 선택하세요." : "Choose a tracking mode.",
-            choices: [{ title: t.acknowledgment, value: "acknowledgment" }, { title: t.response, value: "response" }] },
+            choices: [
+              { title: locale === "ko" ? "이 내용을 읽었는지 확인받기" : "Confirm they have read this", value: "acknowledgment" },
+              { title: locale === "ko" ? "글로 답변받기" : "Ask for a written reply", value: "response" },
+            ] },
+          { type: "TextBlock", wrap: true, isSubtle: true,
+            text: locale === "ko"
+              ? "읽음 확인은 수신자가 BTY에서 ‘확인했습니다’를 눌러 완료합니다. 답변 요청은 BTY에서 보낸 사람과의 비공개 대화를 열어 글로 답합니다."
+              : "To confirm reading, recipients press ‘I acknowledge’ in BTY. To reply, they open a private conversation with you in BTY and submit a written response." },
           {
             type: "Input.Text",
             id: TRACK_FIELD_FRAMING,
             ...(retry ? { value: retry.hostFraming } : {}),
-            label: locale === "ko" ? "상대방에게 보낼 안내 (필수)" : "Message to recipients (required)",
+            label: locale === "ko" ? "추가 안내 또는 질문 (필수)" : "Your note or question (required)",
             isRequired: true,
             errorMessage: locale === "ko" ? "무엇을 확인하거나 답변하면 되는지 짧게 적어 주세요." : "Write a short message explaining what they should confirm or reply to.",
             isMultiline: true,
             maxLength: 1000,
-            placeholder: locale === "ko" ? "예: 이 내용을 읽고 확인 버튼을 눌러 주세요." : "Please review this update and confirm you've read it.",
+            placeholder: locale === "ko" ? "무엇을 확인하거나 어떤 질문에 답하면 되는지 적어 주세요." : "Tell them what to confirm or what question to answer.",
           },
           // Keep validation in the editable setup card, not a terminal receipt.
           // A rejected audience is cleared. Temporary lookup failures can keep its preselection.
@@ -92,7 +104,8 @@ export function trackDialogCard(locale: "en" | "ko" = "en", retry?: {
             isMultiSelect: true,
           },
         ],
-        actions: [{ type: "Action.Submit", title: t.title }],
+        actions: [{ type: "Action.Submit", title: t.title,
+          data: { sharedContentDisclosureVersion: TRACK_SHARED_CONTENT_DISCLOSURE_VERSION } }],
       },
     },
   };

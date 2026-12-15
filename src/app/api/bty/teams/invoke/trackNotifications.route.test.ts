@@ -88,6 +88,8 @@ describe("initial Track delivery is scheduled after canonical persistence", () =
     expect(scheduleTrackNotifications).toHaveBeenCalledWith(admin, { announcementId: "persisted-announcement", ownerUserId: OWNER });
     expect(scheduleActionReceipt).toHaveBeenCalledWith(admin, {
       tenantId: TID, aadObjectId: OID, serviceUrl: "https://smba.trafficmanager.net/emea/", action: "track", locale: "en",
+      announcementId: "persisted-announcement", hostFraming: "Please confirm", sourceUrl: null,
+      trackingMode: "acknowledgment",
     });
     expect(trackAnnouncement.mock.invocationCallOrder[0]).toBeLessThan(scheduleTrackNotifications.mock.invocationCallOrder[0]);
     expect(trackAnnouncement.mock.invocationCallOrder[0]).toBeLessThan(scheduleActionReceipt.mock.invocationCallOrder[0]);

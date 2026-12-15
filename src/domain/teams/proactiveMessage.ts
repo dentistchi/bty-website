@@ -13,17 +13,9 @@
  * so the framing is the only body that is theirs to receive after account
  * linking. A recipient awaiting sign-in gets the generic instructions.
  *
- * ★ NO "OPEN BTY" LINK, AND NO LINK AT ALL. One lived here and was removed on real-iPhone
- * evidence: a BTY-owned URL tapped inside Teams leaves the Teams client before BTY is evaluated,
- * so the person ends up in a browser looking at a signed-out page. A personal-tab entity link is
- * no better — it 302s to Microsoft's own web launcher, which is already outside the client. There
- * is no bot-side API that navigates someone into a personal tab, so the honest message names what
- * was asked of them and stops; they open BTY the way they always do.
- *
- * ★ NO Got it / Question / Need help BUTTONS. Those exist in BTY, bound to a recipient row and
- * a write-once response contract. Repeating them as card actions would be a second response
- * system that has to be kept honest against the first, and the first is the one the Host reads.
- * The message's whole job is to hand the person to that experience, not to imitate it.
+ * This text is the accessible summary of an app-opening card. The card supplies the exact
+ * personal-tab destination; the message names where the response is actually recorded. A chat
+ * reply is not an acknowledgment, and must not look like one.
  */
 
 /** Long enough for any framing a Host can type (the DB caps it at 1000) plus the wrapper. */
@@ -35,6 +27,7 @@ export type ProactiveMessageInput = {
   /** The Host's own words from the Track dialog. */
   hostFraming: string;
   needsFirstSignIn?: boolean;
+  trackingMode?: "acknowledgment" | "response" | null;
 };
 
 /**
@@ -50,11 +43,19 @@ export function buildProactiveMessage(input: ProactiveMessageInput): string {
     return "You have a request in BTY. In Teams, open BTY and select **Continue with Microsoft** to see it.";
   }
   const who = input.hostName?.trim() || "Someone on your team";
-  const framing = input.hostFraming.trim();
+  // Leave room for the action guidance even when the Host used the full framing allowance.
+  const framing = input.hostFraming.trim().slice(0, 1000);
+  const action = input.trackingMode === "acknowledgment"
+    ? "Open the announcement in BTY and select I acknowledge."
+    : input.trackingMode === "response"
+      ? "Open the request in BTY and submit your response."
+      : "Open the request in BTY to reply.";
   const text = [
     `**${who}** asked you to follow up in BTY.`,
     "",
     framing,
+    "",
+    `${action} Replies typed in this chat are not submitted.`,
   ].join("\n");
   return text.length > PROACTIVE_TEXT_MAX ? `${text.slice(0, PROACTIVE_TEXT_MAX - 1)}…` : text;
 }

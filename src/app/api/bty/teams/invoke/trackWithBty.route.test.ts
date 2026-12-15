@@ -115,6 +115,40 @@ describe("the dialog", () => {
 });
 
 describe("the track submit", () => {
+  it("an already-open old form keeps the old privacy boundary without source sharing", async () => {
+    await POST(req(activity({}, { data: {
+      trackingMode: "response", hostFraming: "Please review", recipients: A,
+    } })));
+    expect(rpc).toHaveBeenCalledWith("bty_track_announcement_v1", expect.anything());
+    expect(rpc.mock.calls[0]![1]).not.toHaveProperty("p_shared_source_text");
+  });
+
+  it("shares the selected message body, never a form-injected snapshot", async () => {
+    const selected = "The actual announcement. ".repeat(30);
+    await POST(req(activity({}, {
+      messagePayload: { id: "m1", body: { content: `<p>${selected}</p>` } },
+      data: { sharedContentDisclosureVersion: 1, trackingMode: "response", hostFraming: "What should we do?", recipients: A, sharedSourceText: "injected" },
+    })));
+    expect(rpc).toHaveBeenCalledWith("bty_track_announcement_v3", expect.objectContaining({
+      p_shared_source_text: selected.trim(),
+      p_preverified_unlinked_oids: [],
+    }));
+    const stored = rpc.mock.calls[0]![1];
+    expect(stored.p_source.preview_text.length).toBeLessThanOrEqual(280);
+    expect(stored.p_shared_source_text.length).toBeGreaterThan(280);
+    expect(stored.p_shared_source_text).not.toContain("injected");
+  });
+
+  it("refuses oversized announcement content before creating or notifying anyone", async () => {
+    const res = await POST(req(activity({}, {
+      messagePayload: { id: "m1", body: { content: "x".repeat(16001) } },
+      data: { sharedContentDisclosureVersion: 1, trackingMode: "response", hostFraming: "Please review", recipients: A },
+    })));
+    expect(JSON.stringify(await res.json())).toContain("Nothing was tracked");
+    expect(rpc).not.toHaveBeenCalled();
+    expect(ensureActionCapture).not.toHaveBeenCalled();
+  });
+
   it.each(["en", "ko"] as const)("self-only keeps the setup editable with visible %s validation", async locale => {
     rpc.mockResolvedValue({ data: null, error: { message: "zero_recipients" } });
     const res = await POST(req(activity({ locale }, { data: {

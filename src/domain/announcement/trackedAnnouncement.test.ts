@@ -172,6 +172,8 @@ describe("what a recipient may see — the privacy whitelist", () => {
       "respondedAt",
       "response",
       "responseSubmittedAt",
+      "responseText",
+      "sharedSourceText",
       "sourceUrl",
       "status",
       "trackingMode",
@@ -182,6 +184,16 @@ describe("what a recipient may see — the privacy whitelist", () => {
     for (const forbidden of ["preview", "external_key", "tenant", "conversation_id", "channel_id", "chat_id", "source_metadata"]) {
       expect(dump).not.toContain(forbidden);
     }
+  });
+
+  it("projects only the explicit announcement snapshot and this recipient's first response", () => {
+    const p = projectForRecipient({ announcementId: "a", hostFraming: "Please answer",
+      sharedSourceText: "Message deliberately shared with these people", responseText: "I can prepare it" });
+    expect(p.sharedSourceText).toBe("Message deliberately shared with these people");
+    expect(p.responseText).toBe("I can prepare it");
+    const historical = projectForRecipient({ announcementId: "old", hostFraming: "Please answer" });
+    expect(historical.sharedSourceText).toBeNull();
+    expect(historical.responseText).toBeNull();
   });
 
   it("only https / msteams links become tappable", () => {

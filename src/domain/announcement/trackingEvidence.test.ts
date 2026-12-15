@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { isTrackingMode, trackingComplete, trackingState, summariseTracking, TRACKING_COPY, type TrackingEvidence } from "./trackingEvidence";
+import { isTrackingMode, trackingComplete, trackingState, summariseTracking, type TrackingEvidence } from "./trackingEvidence";
 import { parseTeamsTrackSubmission } from "@/domain/teams/invokeActivity";
 import { trackDialogCard } from "@/lib/bty/teams/trackDialogCard";
 import { selectTodayOpenWork } from "@/domain/daily/todayOpenWork";
@@ -9,7 +9,9 @@ describe("announcement evidence contract",()=> {
   for(const locale of ["en","ko"] as const) {
    const card=trackDialogCard(locale).card.content;
    const choice=card.body.find(x=>"id" in x && x.id==="trackingMode");
-   expect(choice).toMatchObject({isMultiSelect:false,choices:expect.arrayContaining([{title:TRACKING_COPY[locale][mode],value:mode}])});
+   const title=locale==="ko" ? (mode==="acknowledgment"?"이 내용을 읽었는지 확인받기":"글로 답변받기")
+    : (mode==="acknowledgment"?"Confirm they have read this":"Ask for a written reply");
+   expect(choice).toMatchObject({isMultiSelect:false,choices:expect.arrayContaining([{title,value:mode}])});
    expect(choice).not.toHaveProperty("value");
    const submitted=JSON.parse(JSON.stringify({value:{data:{hostFraming:"Notice",recipients:"00000000-0000-0000-0000-000000000001",trackingMode:mode}}}));
    expect(parseTeamsTrackSubmission(submitted)).toMatchObject({ok:true,trackingMode:mode});

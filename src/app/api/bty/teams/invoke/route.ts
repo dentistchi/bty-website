@@ -13,7 +13,7 @@ import {
   TEAMS_INVOKE_FETCH_TASK,
   type TeamsInvokeName,
 } from "@/domain/teams/invokeActivity";
-import { trackDialogCard, trackConfirmationCard } from "@/lib/bty/teams/trackDialogCard";
+import { trackDialogCard, trackConfirmationCard, TRACK_SHARED_CONTENT_DISCLOSURE_VERSION } from "@/lib/bty/teams/trackDialogCard";
 import { trackAnnouncement } from "@/lib/bty/announcement/trackAnnouncement.server";
 import { scheduleTrackNotifications } from "@/lib/bty/announcement/trackNotifications.server";
 import { isTrackingMode } from "@/domain/announcement/trackingEvidence";
@@ -23,6 +23,9 @@ import { handleTrainingCardAction } from "@/lib/bty/foundry/teams/teamsTrainingB
 import { rememberTenantRoute } from "@/lib/bty/teams/tenantRoute.server";
 import { scheduleActionReceipt } from "@/lib/bty/teams/actionReceipt.server";
 import { parsePickedRecipients } from "@/domain/announcement/trackedAnnouncement";
+import { parseTrackChatGuidance } from "@/domain/teams/trackChatGuidance";
+import { scheduleTrackChatGuidance } from "@/lib/bty/teams/trackChatGuidance.server";
+import { readTrackAnnouncementContent } from "@/domain/teams/trackAnnouncementContent";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -211,7 +214,9 @@ export async function POST(req: NextRequest) {
   const trackSay = (ko: string, en: string) => dialog(confirmationCard(locale === "ko" ? ko : en));
   const identity = readActivityIdentity(activity);
   const routing = resolveServiceUrl(activity, verified.payload.serviceurl);
-  if (readCommandId(activity) !== TEAMS_COMMAND_TRACK && identity && routing.url) {
+  const isChatMessage = (activity as { type?: unknown } | null)?.type === "message";
+  const cardAction = parseTrainingCardAction(activity);
+  if ((!isChatMessage || cardAction.ok) && readCommandId(activity) !== TEAMS_COMMAND_TRACK && identity && routing.url) {
     const adminForRoute = getSupabaseAdmin();
     if (adminForRoute) {
       await rememberTenantRoute(adminForRoute, { tenantId: identity.tenantId, serviceUrl: routing.url });
@@ -226,7 +231,6 @@ export async function POST(req: NextRequest) {
     allow-list lives in the pure parser; anything outside it falls through to the ordinary refusal
     below rather than being answered.
   */
-  const cardAction = parseTrainingCardAction(activity);
   if (cardAction.ok) {
     if (!identity) {
       return NextResponse.json(adaptiveCardResponse(buildNoticeCard(MSG.notInOrg)));
@@ -237,6 +241,16 @@ export async function POST(req: NextRequest) {
     }
     const result = await handleTrainingCardAction(adminForCard, cardAction, identity);
     return NextResponse.json(adaptiveCardResponse(result.card));
+  }
+
+  // A chat reply is not evidence for any particular Track. Explain the next step in the
+  // authenticated personal conversation instead of silently accepting a guessed "yes".
+  if (isChatMessage) {
+    const guidance = parseTrackChatGuidance(activity, process.env.TEAMS_BOT_TENANT_ID);
+    if (guidance && routing.reason === "ok" && routing.url) {
+      scheduleTrackChatGuidance({ ...guidance, serviceUrl: routing.url });
+    }
+    return new NextResponse(null, { status: 200 });
   }
 
   // 2. PARSE (pure). An invoke this slice does not implement gets a safe refusal — this is a
@@ -366,6 +380,15 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // Already-open older forms did not disclose source sharing. Preserve their original
+    // semantics instead of publishing a private capture as an upgrade side effect.
+    const sharingDisclosed = (activity as { value?: { data?: { sharedContentDisclosureVersion?: unknown } } })
+      ?.value?.data?.sharedContentDisclosureVersion === TRACK_SHARED_CONTENT_DISCLOSURE_VERSION;
+    const content = sharingDisclosed ? readTrackAnnouncementContent(activity) : { ok: true as const, text: null };
+    if (!content.ok) return trackSay(
+      "선택한 메시지가 너무 깁니다. 16,000자 이내의 메시지를 선택해 주세요. 추적하지 않았습니다.",
+      "This message exceeds 16,000 characters. Choose a shorter message. Nothing was tracked.",
+    );
     const tracked = await trackAnnouncement(admin, {
       ownerUserId: resolution.userId,
       actorAadObjectId: parsed.aadObjectId,
@@ -374,6 +397,7 @@ export async function POST(req: NextRequest) {
       pickedRaw: submission.pickedRaw,
       trackingMode: submission.trackingMode,
       serviceUrl: routing.url,
+      ...(sharingDisclosed ? { sharedSourceText: content.text } : {}),
     });
 
     if (!tracked.ok) {
@@ -426,6 +450,10 @@ export async function POST(req: NextRequest) {
     if (!tracked.alreadyExisted) {
       scheduleActionReceipt(admin, {
         tenantId: parsed.tenantId, aadObjectId: parsed.aadObjectId, serviceUrl: routing.url, action: "track", locale,
+        announcementId: tracked.announcementId,
+        hostFraming: submission.hostFraming,
+        sourceUrl: parsed.capture.source_url ?? null,
+        trackingMode: submission.trackingMode,
       });
     }
     return dialog(trackConfirmationCard(tracked.count, locale, tracked.alreadyExisted, notificationStatus));

@@ -1,3 +1,5 @@
+import { isTrackingMode, trackingComplete, type TrackingEvidence } from "@/domain/announcement/trackingEvidence";
+
 /**
  * "Remove this from my Today" — PURE domain.
  *
@@ -54,6 +56,8 @@ export type TodayCardAction = {
  */
 export function recipientTodayAction(card: {
   response: string | null;
+  /** Modern requests use their mode's evidence; legacy response is only a rollback shadow. */
+  trackingEvidence?: TrackingEvidence;
   unreadCount: number;
   /** `false` once the Host's account is gone. Absent means "unknown", read as the ordinary case. */
   hostAvailable?: boolean;
@@ -73,7 +77,10 @@ export function recipientTodayAction(card: {
     if (card.unreadCount > 0) return { removable: false, blocker: "unread" };
     return { removable: true, blocker: null };
   }
-  if (card.response === null) return { removable: false, blocker: "needs_response" };
+  const answered = card.trackingEvidence && isTrackingMode(card.trackingEvidence.trackingMode)
+    ? trackingComplete(card.trackingEvidence)
+    : card.response !== null;
+  if (!answered) return { removable: false, blocker: "needs_response" };
   if (card.unreadCount > 0) return { removable: false, blocker: "unread" };
   return { removable: true, blocker: null };
 }

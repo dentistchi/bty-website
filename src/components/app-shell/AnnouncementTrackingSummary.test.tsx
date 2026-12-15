@@ -1,10 +1,10 @@
 /** @vitest-environment jsdom */
-import { afterEach, describe, expect, it } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import AnnouncementTrackingSummary from "./AnnouncementTrackingSummary";
 import { summariseTracking, type TrackingEvidence } from "@/domain/announcement/trackingEvidence";
 
-afterEach(cleanup);
+afterEach(()=>{cleanup();vi.unstubAllGlobals();});
 const row = { trackingMode: "acknowledgment", openedAt: null, acknowledgedAt: null,
   responseSubmittedAt: null, recipientId: "recipient", display: "Alex", responseText: null } as const;
 
@@ -44,5 +44,39 @@ describe("a glanceable Track summary", () => {
     ];
     render(<AnnouncementTrackingSummary counts={summariseTracking(2, audience)} audience={audience} locale="en" />);
     expect(screen.getByTestId("tracking-progress").textContent).toBe("1 of 2 completed");
+  });
+
+  it("opens exactly one person's response conversation and refreshes the host after a reply", async () => {
+    const fetch=vi.fn(async(_url:unknown,_init?:RequestInit)=>new Response(JSON.stringify({ok:true,role:"HOST",messages:[]})));
+    vi.stubGlobal("fetch",fetch);
+    const changed=vi.fn();
+    const audience=[
+      {...row,recipientId:"alex",display:"Alex",trackingMode:"response" as const,responseText:"Alex's first answer",responseSubmittedAt:"2026-12-15T10:00:00Z",unreadCount:1},
+      {...row,recipientId:"bo",display:"Bo",trackingMode:"response" as const,responseText:"Bo's first answer",responseSubmittedAt:"2026-12-15T10:01:00Z",unreadCount:0},
+    ];
+    render(<AnnouncementTrackingSummary counts={summariseTracking(2,audience)} audience={audience} locale="en" onChanged={changed}/>);
+    expect(fetch).not.toHaveBeenCalled();
+    fireEvent.click(screen.getAllByText("Open conversation")[0]);
+    await screen.findByTestId("track-reply-input");
+    expect(screen.getByTestId("announcement-conversation").getAttribute("data-recipient")).toBe("alex");
+    expect(fetch.mock.calls[0][0]).toBe("/api/bty/announcements/recipients/alex/thread");
+    fireEvent.click(screen.getByText("Open conversation"));
+    await waitFor(()=>expect(screen.getByTestId("track-conversation").getAttribute("data-recipient")).toBe("bo"));
+    expect(screen.getAllByTestId("announcement-conversation")).toHaveLength(1);
+    fireEvent.change(screen.getByTestId("track-reply-input"),{target:{value:"Thank you, Bo"}});
+    fireEvent.click(screen.getByTestId("track-reply-send"));
+    await waitFor(()=>expect(fetch.mock.calls.filter(([,init])=>init?.method==="POST")).toHaveLength(1));
+    expect(fetch.mock.calls.find(([,init])=>init?.method==="POST")?.[0]).toBe("/api/bty/announcements/recipients/bo/thread");
+    expect(changed).toHaveBeenCalled();
+  });
+
+  it("opens a closed response conversation for reading without a composer", async () => {
+    vi.stubGlobal("fetch",vi.fn(async()=>new Response(JSON.stringify({ok:true,role:"HOST",messages:[]}))));
+    const audience=[{...row,trackingMode:"response" as const,responseText:"Recorded answer",responseSubmittedAt:"2026-12-15T10:00:00Z"}];
+    render(<AnnouncementTrackingSummary counts={summariseTracking(1,audience)} audience={audience} locale="en" readOnly/>);
+    fireEvent.click(screen.getByText("Open conversation"));
+    await screen.findByTestId("track-conversation");
+    expect(screen.getByText("Recorded answer")).toBeTruthy();
+    expect(screen.queryByRole("textbox")).toBeNull();
   });
 });

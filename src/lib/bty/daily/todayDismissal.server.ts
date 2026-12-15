@@ -9,6 +9,7 @@ import {
 } from "@/domain/daily/todayDismissal";
 import { countUnreadFor } from "@/domain/announcement/announcementThread";
 import { recipientNeedsHostAttention } from "@/domain/announcement/announcementThread";
+import { isTrackingMode } from "@/domain/announcement/trackingEvidence";
 
 /**
  * "Remove this from my Today" — SERVER ONLY.
@@ -62,10 +63,14 @@ async function ownedActivityVersion(
         The join is NOT `!inner`-style filtering — it reads one column of the parent, and the
         ownership rule above is still the recipient binding and nothing else.
       */
-      .select("id, response, bty_tracked_announcements!inner(owner_user_id)")
+      .select("id, response, opened_at, acknowledged_at, response_submitted_at, bty_tracked_announcements!inner(owner_user_id, tracking_mode)")
       .eq("id", itemId)
       .eq("user_id", userId)
-      .maybeSingle<{ id: string; response: string | null; bty_tracked_announcements: { owner_user_id: string | null } | null }>();
+      .maybeSingle<{
+        id: string; response: string | null;
+        opened_at: string | null; acknowledged_at: string | null; response_submitted_at: string | null;
+        bty_tracked_announcements: { owner_user_id: string | null; tracking_mode: string | null } | null;
+      }>();
     if (error) {
       console.error("[today-dismissal] recipient lookup failed", { code: error.code ?? "unknown" });
       return null;
@@ -104,6 +109,12 @@ async function ownedActivityVersion(
       version: recipientActivityVersion(all),
       removable: recipientTodayAction({
         response: row.response,
+        trackingEvidence: {
+          trackingMode: isTrackingMode(row.bty_tracked_announcements?.tracking_mode) ? row.bty_tracked_announcements.tracking_mode : null,
+          openedAt: row.opened_at,
+          acknowledgedAt: row.acknowledged_at,
+          responseSubmittedAt: row.response_submitted_at,
+        },
         unreadCount,
         hostAvailable: row.bty_tracked_announcements?.owner_user_id != null,
       }).removable,

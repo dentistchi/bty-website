@@ -10,13 +10,32 @@ describe("Track setup explains required input before submission", () => {
       isRequired: true,
       label: expect.stringContaining(locale === "ko" ? "필수" : "required"),
       errorMessage: expect.any(String),
-      placeholder: expect.stringContaining(locale === "ko" ? "확인" : "review"),
+      placeholder: expect.stringContaining(locale === "ko" ? "확인" : "confirm"),
     });
     expect(people).toMatchObject({
       isRequired: true,
       label: expect.stringContaining(locale === "ko" ? "필수" : "required"),
       errorMessage: expect.any(String),
       "choices.data": { dataset: "graph.microsoft.com/users?scope=currentContext" },
+    });
+  });
+
+  it.each(["en", "ko"] as const)("%s distinguishes read confirmation from a private written reply", locale => {
+    const body = trackDialogCard(locale).card.content.body;
+    const mode = body.find(field => "id" in field && field.id === "trackingMode");
+    expect(mode).toMatchObject({ choices: [
+      { title: locale === "ko" ? "이 내용을 읽었는지 확인받기" : "Confirm they have read this", value: "acknowledgment" },
+      { title: locale === "ko" ? "글로 답변받기" : "Ask for a written reply", value: "response" },
+    ] });
+    expect(body).toContainEqual(expect.objectContaining({
+      type: "TextBlock", text: expect.stringContaining(locale === "ko" ? "비공개 대화" : "private conversation"),
+    }));
+    expect(body).toContainEqual(expect.objectContaining({
+      type: "TextBlock", text: locale === "ko" ? "선택한 메시지와 추가 안내가 BTY에서 선택한 사람들에게 공유됩니다."
+        : "The selected message and your note will be shared with the people you choose in BTY.",
+    }));
+    expect(body.find(field => "id" in field && field.id === "hostFraming")).toMatchObject({
+      label: locale === "ko" ? "추가 안내 또는 질문 (필수)" : "Your note or question (required)",
     });
   });
 
