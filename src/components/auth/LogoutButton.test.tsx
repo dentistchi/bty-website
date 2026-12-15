@@ -50,12 +50,11 @@ describe("LogoutButton", () => {
     });
   });
 
-  it("still navigates to the login page when the logout request fails", async () => {
+  it("keeps the signed-in page and explains when server logout or push revocation fails", async () => {
     fetchMock.mockRejectedValueOnce(new Error("network"));
     render(<LogoutButton />);
     fireEvent.click(screen.getByRole("button"));
-    await waitFor(() => {
-      expect(assignMock).toHaveBeenCalledWith("/en/bty/login");
-    });
+    await screen.findByRole("alert");
+    expect(assignMock).not.toHaveBeenCalled();
   });
 });

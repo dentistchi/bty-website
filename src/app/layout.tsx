@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { headers } from "next/headers";
 import localFont from "next/font/local";
 import { AuthProvider } from "@/contexts/AuthContext";
+import PushController from "@/components/push/PushController";
 import { SetLocale } from "@/components/SetLocale";
 import "./globals.css";
 
@@ -21,6 +22,9 @@ const notoSerifKr = localFont({
 
 export const metadata: Metadata = {
   title: "btyARENA — Better Than Yesterday",
+  manifest: "/manifest.webmanifest",
+  appleWebApp: { capable: true, title: "BTY", statusBarStyle: "black-translucent" },
+  icons: { apple: "/icons/bty-192.png" },
   description: "A leadership training arena where everyday decisions become better than yesterday.",
 };
 
@@ -45,6 +49,7 @@ export default async function RootLayout({
     <html lang={locale}>
       <body className={`font-sans antialiased min-h-screen ${notoSerifKr.variable}`}>
         <AuthProvider>
+          <PushController />
           <SetLocale />
           {children}
         </AuthProvider>

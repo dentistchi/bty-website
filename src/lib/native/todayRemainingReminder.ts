@@ -51,7 +51,16 @@ type AppStateBridge = {
   ) => Promise<ListenerHandle> | ListenerHandle;
 };
 
-type Plugins = { LocalNotifications?: LocalNotificationsBridge; App?: AppStateBridge };
+type Plugins = {
+  LocalNotifications?: LocalNotificationsBridge; App?: AppStateBridge;
+  PushNotifications?: { register?: unknown }; BTYPushInfo?: { getInfo?: unknown };
+};
+
+/** New push-capable binaries use the durable server reminder, with explicit permission opt-in. */
+function remotePushOwnsReminders(): boolean {
+  const plugins = window.Capacitor?.Plugins as unknown as Plugins | undefined;
+  return typeof plugins?.PushNotifications?.register === "function" && typeof plugins?.BTYPushInfo?.getInfo === "function";
+}
 
 /**
  * The plugin, only on the BTY iPhone app. Requires the canonical native detector AND the injected
@@ -96,6 +105,10 @@ async function reconcile(
   now: Date,
 ): Promise<ReminderOutcome> {
   const ours = { notifications: [{ id: TODAY_REMAINING_REMINDER_ID }] };
+  if (remotePushOwnsReminders()) {
+    await bridge.cancel(ours);
+    return "cancelled";
+  }
   if (!(openCount > 0)) {
     await bridge.cancel(ours);
     return "cancelled";
@@ -193,6 +206,10 @@ async function installListeners(bridge: NonNullable<ReturnType<typeof reminderBr
 export function bindTodayRemainingReminder(input: { locale: string; onResume: () => void }): () => void {
   const bridge = reminderBridge();
   if (!bridge) return () => {};
+  if (remotePushOwnsReminders()) {
+    void syncTodayRemainingReminder({ openCount: 0, locale: input.locale });
+    return () => {};
+  }
   const s = state();
   const token = Symbol("today-reminder-binding");
   s.context = { token, locale: reminderLocale(input.locale), onResume: input.onResume };

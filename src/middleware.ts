@@ -114,6 +114,11 @@ export async function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
   const cookieSecure = authCookieSecureForRequest(req);
 
+  // Installation assets/help are public; this exact list grants no application or API access.
+  if (["/manifest.webmanifest", "/bty-push-sw.js", "/install", "/en/install", "/ko/install"].includes(pathname)) {
+    return NextResponse.next();
+  }
+
   // Canonical root → app-shell journey (Slice 3.1B-3E.3). arena.btydaily.com is the Arena
   // APPLICATION origin, not the legacy web landing: `/` resolves locale and enters
   // `/{locale}/app`; the existing protected-route gate below then sends an unauthenticated
@@ -200,21 +205,14 @@ export async function middleware(req: NextRequest) {
   }
 
   if (pathname === `/${locale}/bty/logout`) {
-    try {
-      const next = req.nextUrl.searchParams.get("next") || `/${locale}/bty`;
-      const login = new URL(`/${locale}/bty/login`, req.url);
-      login.searchParams.set("next", next);
-
-      const res = NextResponse.redirect(login, 303);
-      res.headers.set("Cache-Control", "no-store");
-      res.headers.set("Clear-Site-Data", '"cookies"');
-      res.headers.set("x-mw-hit", "1");
-
-      expireAuthCookiesHard(req, res, { secure: cookieSecure });
-      return res;
-    } catch {
-      return NextResponse.redirect(new URL(`/${locale}/bty/login`, req.url), 303);
-    }
+    // Every legacy/direct/JS-disabled logout reaches the server's binding revocation before
+    // cookies expire. No query-supplied destination or account identity is carried forward.
+    const logout = new URL("/api/auth/logout", req.url);
+    logout.searchParams.set("locale", locale);
+    const res = NextResponse.redirect(logout, 303);
+    res.headers.set("Cache-Control", "no-store");
+    res.headers.set("x-mw-hit", "1");
+    return res;
   }
 
   // Authenticated user requesting login page → 302 to /bty (no cookie config change)

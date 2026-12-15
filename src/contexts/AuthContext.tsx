@@ -12,6 +12,7 @@ import {
 } from "@/lib/auth/boundedSessionRead";
 import { sanitizeNext } from "@/lib/sanitize-next";
 import { clearAllCachedProposals } from "@/components/foundry/event-rooms/proposalContinuity";
+import { revokePushBeforeLogout } from "@/lib/native/pushNotifications";
 import { isNative } from "@/lib/native/isNative";
 import {
   restoreNativeSession,
@@ -366,11 +367,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [localeForNext]);
 
   const logout = useCallback(async () => {
-    // 서버에 logout route가 있으면 호출해도 좋지만, 지금은 쿠키 기반이라
-    // supabase signOut route를 만들거나, 쿠키 삭제 route를 만들기 전까지는
-    // 사용자 상태만 비우고 refresh로 동기화하는 방식
-    // STEP A2 — clear the iOS Keychain session BEFORE refresh(), so the restore path
-    // does not silently re-authenticate the user on logout. No-op on web.
+    try {
+      await revokePushBeforeLogout();
+      const res = await fetch("/api/auth/logout", { method: "POST", credentials: "include" });
+      if (!res.ok) throw new Error("logout_failed");
+    } catch {
+      setError("Sign out didn't complete. Please try again.");
+      return;
+    }
+    // Only clear client state after the central server has revoked delivery and signed out.
+    // Clear the iOS Keychain so a later launch cannot restore the signed-out account.
     await clearNativeSession();
     /*
       Unfinished training content is for the person who generated it (Slice 3.2L-R11.4K-R2).
@@ -380,9 +386,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     clearAllCachedProposals();
     setUser(null);
     sessionInflight = null;
-    await refresh();
     window.location.assign("/bty/login");
-  }, [refresh]);
+  }, []);
 
   const value = useMemo<Ctx>(
     () => ({ user, loading, error, unreachable, clearError, refresh, login, register, logout }),

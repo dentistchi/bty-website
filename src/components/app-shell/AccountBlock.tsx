@@ -1,5 +1,6 @@
 "use client";
 
+import PushNotificationSettings from "./PushNotificationSettings";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { signOutAccount } from "@/lib/native/accountSession";
 import { startGoogleOAuth } from "@/lib/native/googleOAuth";
@@ -182,6 +183,7 @@ export default function AccountBlock({ locale }: { locale: string }) {
         </button>
       </div>
       )}
+      <PushNotificationSettings locale={loc} />
       {error ? (
         <p role="alert" className="text-sm leading-6 text-red-300/80">
           {error}
