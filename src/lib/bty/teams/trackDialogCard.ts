@@ -41,6 +41,8 @@ export const TRACK_FIELD_RECIPIENTS = "recipients" as const;
 export function trackDialogCard(locale: "en" | "ko" = "en", retry?: {
   trackingMode?: TrackingMode;
   hostFraming: string;
+  /** Display preselection only. A new submit must revalidate every selected identity. */
+  recipientOids?: readonly string[];
 }, validationMessage?: string) {
   const t = TRACKING_COPY[locale];
   return {
@@ -73,7 +75,7 @@ export function trackDialogCard(locale: "en" | "ko" = "en", retry?: {
             placeholder: locale === "ko" ? "예: 이 내용을 읽고 확인 버튼을 눌러 주세요." : "Please review this update and confirm you've read it.",
           },
           // Keep validation in the editable setup card, not a terminal receipt.
-          // Preserve mode/framing but clear the rejected audience for a new selection.
+          // A rejected audience is cleared. Temporary lookup failures can keep its preselection.
           ...(retry && !validationMessage ? [{ type: "TextBlock", color: "Attention", wrap: true,
             text: locale === "ko" ? "Track할 다른 사람을 선택하세요." : "Choose someone else to track.",
           }] : []),
@@ -83,7 +85,8 @@ export function trackDialogCard(locale: "en" | "ko" = "en", retry?: {
             label: locale === "ko" ? "알림을 받을 사람 (필수)" : "People to notify (required)",
             isRequired: true,
             errorMessage: locale === "ko" ? "본인 이외의 사람을 한 명 이상 선택하세요." : "Choose at least one other person.",
-            // Empty static choices + a dynamic dataset is the documented People Picker shape.
+            // Teams resolves preselected Entra IDs through its dataset, including on mobile.
+            ...(retry?.recipientOids?.length ? { value: retry.recipientOids.join(",") } : {}),
             choices: [],
             "choices.data": { type: "Data.Query", dataset: PEOPLE_PICKER_CURRENT_CONTEXT },
             isMultiSelect: true,

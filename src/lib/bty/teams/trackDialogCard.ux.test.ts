@@ -30,6 +30,22 @@ describe("Track setup explains required input before submission", () => {
       .not.toHaveProperty("value");
   });
 
+  it.each(["en", "ko"] as const)("%s restores recipients after a temporary lookup failure", locale => {
+    const recipients = ["33333333-3333-3333-3333-333333333333", "44444444-4444-4444-4444-444444444444"];
+    const body = trackDialogCard(locale, {
+      trackingMode: "response", hostFraming: "Please review.", recipientOids: recipients,
+    }, "Please try again shortly.").card.content.body;
+    expect(body.find(field => "id" in field && field.id === "recipients")).toMatchObject({
+      value: recipients.join(","),
+      choices: [],
+      "choices.data": { type: "Data.Query", dataset: "graph.microsoft.com/users?scope=currentContext" },
+    });
+    expect(body.find(field => "id" in field && field.id === "hostFraming"))
+      .toMatchObject({ value: "Please review." });
+    expect(body.find(field => "id" in field && field.id === "trackingMode"))
+      .toMatchObject({ value: "response" });
+  });
+
   it.each(["en", "ko"] as const)("%s explains preparation or failure without claiming delivery", locale => {
     const scheduled = trackConfirmationCard(1, locale, false, "scheduled");
     const unavailable = trackConfirmationCard(1, locale, false, "unavailable");

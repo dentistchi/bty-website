@@ -22,6 +22,7 @@ import { parseTrainingCardAction, adaptiveCardResponse, buildNoticeCard } from "
 import { handleTrainingCardAction } from "@/lib/bty/foundry/teams/teamsTrainingBot.server";
 import { rememberTenantRoute } from "@/lib/bty/teams/tenantRoute.server";
 import { scheduleActionReceipt } from "@/lib/bty/teams/actionReceipt.server";
+import { parsePickedRecipients } from "@/domain/announcement/trackedAnnouncement";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -387,14 +388,23 @@ export async function POST(req: NextRequest) {
         "Your BTY account could not be verified.",
       );
       if (tracked.reason === "invalid_recipients" || tracked.reason === "recipient_check_unavailable") {
+        const microsoftConnectionFailed = tracked.checkFailure === "config" || tracked.checkFailure === "tenant_mismatch"
+          || tracked.checkFailure === "token" || tracked.checkFailure === "permission";
+        const unavailableMessage = microsoftConnectionFailed
+          ? (locale === "ko" ? "Microsoft에 연결해 계정을 확인하지 못했습니다. BTY 관리자에게 Microsoft 연결 상태를 확인해 달라고 요청하세요. 선택한 사람과 입력한 내용은 유지했습니다."
+            : "BTY couldn’t connect to Microsoft to check these accounts. Ask your BTY administrator to check the Microsoft connection. Your selections have been kept.")
+          : (locale === "ko" ? "지금은 받는 사람의 Teams 계정을 확인할 수 없습니다. 선택한 사람과 입력한 내용은 유지했습니다. 잠시 후 다시 시도하세요."
+            : "We couldn’t check the recipients’ Teams accounts right now. Please try again shortly. Your selections have been kept.");
         const message = tracked.reason === "invalid_recipients"
           ? (locale === "ko" ? "선택한 사람을 확인할 수 없습니다. 회사 Teams 계정으로 다시 선택하세요."
             : "We couldn’t verify everyone selected. Choose their work Teams accounts and try again.")
-          : (locale === "ko" ? "지금은 받는 사람의 Teams 계정을 확인할 수 없습니다. 잠시 후 다시 시도하세요."
-            : "We couldn’t check the recipients’ Teams accounts right now. Please try again shortly.");
+          : unavailableMessage;
         return dialog(trackDialogCard(locale, {
           hostFraming: submission.hostFraming,
           trackingMode: submission.trackingMode,
+          ...(tracked.reason === "recipient_check_unavailable"
+            ? { recipientOids: parsePickedRecipients(submission.pickedRaw) }
+            : {}),
         }, message));
       }
       console.error("[teams-invoke] track refused", { reason: tracked.reason });

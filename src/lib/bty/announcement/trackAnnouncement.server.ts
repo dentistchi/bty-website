@@ -5,9 +5,18 @@ import { normalizeHostFraming } from "@/domain/announcement/trackedAnnouncement"
 import { resolveBtyUserFromMicrosoftIdentity } from "@/lib/bty/identity-link/microsoftIdentityLink.server";
 import { graphConfigFromEnv, getGraphAppToken, probeRecipientEligibility } from "@/lib/bty/microsoft/graphDirectory.server";
 
+export type RecipientCheckFailure =
+  | "config" | "tenant_mismatch" | "identity_lookup" | "token" | "permission" | "directory" | "timeout";
+
 export type TrackResult =
   | { ok: true; announcementId: string; count: number; alreadyExisted: boolean }
-  | { ok: false; reason: "invalid_framing" | "invalid_tracking_mode" | "invalid_actor" | "invalid_recipients" | "recipient_check_unavailable" | "zero_recipients" | "capture_failed" | "track_failed" };
+  | { ok: false; reason: "invalid_framing" | "invalid_tracking_mode" | "invalid_actor" | "invalid_recipients" | "recipient_check_unavailable" | "zero_recipients" | "capture_failed" | "track_failed"; checkFailure?: RecipientCheckFailure };
+
+function unavailableRecipients(checkFailure: RecipientCheckFailure): TrackResult {
+  // Fixed stages only. Message text, directory IDs and credentials stay out of logs.
+  console.error("[track-announcement] recipient check unavailable", { stage: checkFailure });
+  return { ok: false, reason: "recipient_check_unavailable", checkFailure };
+}
 
 /** Server only. Actor/tenant come from the authenticated Teams invoke.
  * The RPC verifies the entire audience before any write. A selected coworker who has
@@ -65,29 +74,33 @@ export async function trackAnnouncement(admin: SupabaseClient, params: {
         Promise.all(batch.map(oid => resolveBtyUserFromMicrosoftIdentity(admin, tenantId, oid))),
         expired,
       ]);
-      if (!identities) return { ok: false, reason: "recipient_check_unavailable" };
+      if (!identities) return unavailableRecipients("timeout");
       for (const [index, identity] of identities.entries()) {
         if (identity.status === "NOT_LINKED") unlinked.push(batch[index]!);
-        else if (identity.status === "LOOKUP_FAILED") return { ok: false, reason: "recipient_check_unavailable" };
+        else if (identity.status === "LOOKUP_FAILED") return unavailableRecipients("identity_lookup");
         else if (identity.status !== "RESOLVED") return { ok: false, reason: "invalid_recipients" };
       }
     }
     if (unlinked.length) {
       const config = graphConfigFromEnv();
-      if (!config || config.tenantId !== tenantId) return { ok: false, reason: "recipient_check_unavailable" };
+      if (!config) return unavailableRecipients("config");
+      if (config.tenantId !== tenantId) return unavailableRecipients("tenant_mismatch");
       const token = await getGraphAppToken(config, deadline);
-      if (!token) return { ok: false, reason: "recipient_check_unavailable" };
+      if (deadline.aborted) return unavailableRecipients("timeout");
+      if (!token) return unavailableRecipients("token");
       for (let start = 0; start < unlinked.length; start += 5) {
         const batch = unlinked.slice(start, start + 5);
         const results = await Promise.all(batch.map(oid => probeRecipientEligibility(token, oid, deadline)));
         for (const result of results) {
           if (!result.ok && (result.reason === "http_error" || result.reason === "network")) {
-            return { ok: false, reason: "recipient_check_unavailable" };
+            if (deadline.aborted) return unavailableRecipients("timeout");
+            const forbidden = result.reason === "http_error" && (result.status === 401 || result.status === 403);
+            return unavailableRecipients(forbidden ? "permission" : "directory");
           }
           if (!result.ok || !result.eligible) return { ok: false, reason: "invalid_recipients" };
         }
       }
-      if (deadline.aborted) return { ok: false, reason: "recipient_check_unavailable" };
+      if (deadline.aborted) return unavailableRecipients("timeout");
       // The SQL writer re-resolves current BTY identity and verifies the proof
       // IDs are among the selected recipients before creating any rows.
       ({ data, error } = await admin.rpc("bty_track_announcement_v2", {
