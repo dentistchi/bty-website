@@ -12,6 +12,7 @@ import { cn } from "@/lib/utils";
 import { useAuth } from "@/contexts/AuthContext";
 import { getMessages } from "@/lib/i18n";
 import type { Locale } from "@/lib/i18n";
+import { BTY_SHELL_DESTINATION_EVENT } from "@/domain/teams/btyDestination";
 
 async function recordBounceBack() {
   const token = getStoredToken();
@@ -43,6 +44,8 @@ function localeFromPath(pathname: string): Locale {
  * these in an effect — by the time Comeback's own effect runs they can already be gone.
  */
 const EXPLICIT_TARGET_PARAMS = [
+  "assignment",
+  "entry",
   "draft",
   "event",
   "followup",
@@ -65,6 +68,7 @@ function hasExplicitTarget(search: string, depth = 0): boolean {
   try {
     const sp = new URLSearchParams(search);
     if (EXPLICIT_TARGET_PARAMS.some((k) => (sp.get(k) ?? "").trim().length > 0)) return true;
+    if (["my-learning", "reflections"].includes(sp.get("view") ?? "")) return true;
     if (depth > 0) return false;
     return DEFERRED_TARGET_PARAMS.some((k) => {
       const deferred = (sp.get(k) ?? "").trim();
@@ -82,9 +86,10 @@ export function Comeback() {
    * AN EXPLICIT LINK OUTRANKS AN IMPLICIT RESUME PROMPT (Slice 3.2L-R11.4E-R1).
    *
    * This modal is rendered by the locale layout on every page, covers the screen, and its
-   * primary action navigates to the last unlocked train day. Opening a draft-review deep
-   * link therefore showed the review and then handed the screen to a prompt that leads
-   * somewhere else entirely — the live failure that landed on /en/train/day/28.
+   * primary action now opens the current Today. It previously opened the last unlocked
+   * train day, which sent returning app users into the legacy training screen. Even with
+   * the corrected Today destination, opening a specific deep link must not hand the screen
+   * to a prompt that leads somewhere else.
    *
    * Resume is still right when someone simply returns to the app. It is not right when they
    * followed a link to a particular place, so the prompt stands down for that visit only.
@@ -133,23 +138,17 @@ export function Comeback() {
   const onResumeJourney = useCallback(async () => {
     await recordBounceBack();
     dismiss();
-    // B3b: repoint comeback to train (journey retired). Resume at today's
-    // unlocked train day; fall back to the train landing on any failure.
-    // Fetch lives in this click handler — only runs after the modal is shown
-    // AND the user opts to resume (never on mount).
-    let target = `/${locale}/train`;
-    try {
-      const r = await fetch("/api/train/progress", { credentials: "include" });
-      const data = r.ok ? await r.json().catch(() => null) : null;
-      const day = Number(data?.todayUnlockedDay);
-      if (Number.isFinite(day) && day >= 1) {
-        target = `/${locale}/train/day/${day}`;
-      }
-    } catch {
-      // keep /train fallback
+    // Return to the current product, independent of legacy 28-day progress.
+    const target = `/${locale}/app?tab=today`;
+    if (pathname === `/${locale}/app` || pathname === `/${locale}/app/`) {
+      // A router push changes the query but does not re-select an already mounted
+      // shell's tab. Use the shell's existing destination interpreter instead.
+      window.history.replaceState(window.history.state, "", target);
+      window.dispatchEvent(new Event(BTY_SHELL_DESTINATION_EVENT));
+      return;
     }
     router.push(target);
-  }, [dismiss, router, locale]);
+  }, [dismiss, router, locale, pathname]);
 
   const onNotNow = useCallback(() => {
     dismiss();
