@@ -115,6 +115,40 @@ describe("the dialog", () => {
 });
 
 describe("the track submit", () => {
+  it("an already-open old form keeps the old privacy boundary without source sharing", async () => {
+    await POST(req(activity({}, { data: {
+      trackingMode: "response", hostFraming: "Please review", recipients: A,
+    } })));
+    expect(rpc).toHaveBeenCalledWith("bty_track_announcement_v1", expect.anything());
+    expect(rpc.mock.calls[0]![1]).not.toHaveProperty("p_shared_source_text");
+  });
+
+  it("shares the selected message body, never a form-injected snapshot", async () => {
+    const selected = "The actual announcement. ".repeat(30);
+    await POST(req(activity({}, {
+      messagePayload: { id: "m1", body: { content: `<p>${selected}</p>` } },
+      data: { sharedContentDisclosureVersion: 1, trackingMode: "response", hostFraming: "What should we do?", recipients: A, sharedSourceText: "injected" },
+    })));
+    expect(rpc).toHaveBeenCalledWith("bty_track_announcement_v3", expect.objectContaining({
+      p_shared_source_text: selected.trim(),
+      p_preverified_unlinked_oids: [],
+    }));
+    const stored = rpc.mock.calls[0]![1];
+    expect(stored.p_source.preview_text.length).toBeLessThanOrEqual(280);
+    expect(stored.p_shared_source_text.length).toBeGreaterThan(280);
+    expect(stored.p_shared_source_text).not.toContain("injected");
+  });
+
+  it("refuses oversized announcement content before creating or notifying anyone", async () => {
+    const res = await POST(req(activity({}, {
+      messagePayload: { id: "m1", body: { content: "x".repeat(16001) } },
+      data: { sharedContentDisclosureVersion: 1, trackingMode: "response", hostFraming: "Please review", recipients: A },
+    })));
+    expect(JSON.stringify(await res.json())).toContain("Nothing was tracked");
+    expect(rpc).not.toHaveBeenCalled();
+    expect(ensureActionCapture).not.toHaveBeenCalled();
+  });
+
   it.each(["en", "ko"] as const)("self-only keeps the setup editable with visible %s validation", async locale => {
     rpc.mockResolvedValue({ data: null, error: { message: "zero_recipients" } });
     const res = await POST(req(activity({ locale }, { data: {
@@ -430,7 +464,7 @@ describe("no routing writes before Track validation",()=> {
 });
 
 describe("Track before the recipient's first BTY sign-in", () => {
-  const submit = () => POST(req(activity({}, { data: {
+  const submit = (locale: "en" | "ko" = "en") => POST(req(activity({ locale }, { data: {
     trackingMode: "response", hostFraming: "Please review", recipients: `${A},${B},${B}`,
     p_preverified_unlinked_oids: [A],
   } })));
@@ -465,8 +499,32 @@ describe("Track before the recipient's first BTY sign-in", () => {
     probeRecipientEligibility.mockResolvedValue({ ok: false, reason: "network" });
     const body = await (await submit()).json();
     expect(JSON.stringify(body)).toContain("Please try again shortly");
+    expect(JSON.stringify(body)).toContain("Your selections have been kept.");
     expect(body.task.value.card.content.body).toContainEqual(expect.objectContaining({ id: "hostFraming", value: "Please review" }));
+    expect(body.task.value.card.content.body).toContainEqual(expect.objectContaining({ id: "trackingMode", value: "response" }));
+    expect(body.task.value.card.content.body).toContainEqual(expect.objectContaining({ id: "recipients", value: `${A},${B}` }));
     expect(rpc).toHaveBeenCalledOnce();
+  });
+
+  it("rechecks a restored audience on retry using the same source and session actor", async () => {
+    probeRecipientEligibility.mockResolvedValueOnce({ ok: false, reason: "network" });
+    const first = await (await submit()).json();
+    const fields = first.task.value.card.content.body as Array<{ id?: string; value?: string }>;
+    const retryData = Object.fromEntries(fields.filter(field => field.id).map(field => [field.id!, field.value]));
+    const firstRequest = rpc.mock.calls[0]![1];
+    expect(rpc).toHaveBeenCalledOnce();
+
+    rpc.mockResolvedValueOnce({ data: null, error: { message: "invalid_recipients" } });
+    const retried = await (await POST(req(activity({}, { data: retryData })))).json();
+
+    expect(JSON.stringify(retried)).toContain("Tracking started");
+    expect(probeRecipientEligibility).toHaveBeenCalledTimes(2);
+    expect(resolveBtyUserFromMicrosoftIdentity.mock.calls.filter(([, , oid]) => oid === B)).toHaveLength(2);
+    expect(rpc.mock.calls.map(([name]) => name)).toEqual([
+      "bty_track_announcement_v1", "bty_track_announcement_v1", "bty_track_announcement_v2",
+    ]);
+    expect(rpc.mock.calls[1]![1]).toEqual(firstRequest);
+    expect(rpc.mock.calls[2]![1]).toEqual({ ...firstRequest, p_preverified_unlinked_oids: [B] });
   });
 
   it("returns an editable retry when the recipient lookup misses the invoke budget", async () => {
@@ -487,11 +545,38 @@ describe("Track before the recipient's first BTY sign-in", () => {
     }
   });
 
-  it("does not query Graph in a different tenant or write a Track", async () => {
-    graphConfigFromEnv.mockReturnValue({ tenantId: A, clientId: "fixture", clientSecret: "fixture" });
-    await submit();
-    expect(getGraphAppToken).not.toHaveBeenCalled();
-    expect(probeRecipientEligibility).not.toHaveBeenCalled();
-    expect(rpc).toHaveBeenCalledOnce();
+  describe.each(["en", "ko"] as const)("%s Microsoft connection guidance", locale => {
+    const failures = [
+      { stage: "config", tokenCalls: 0, probeCalls: 0, configure: () => graphConfigFromEnv.mockReturnValue(null) },
+      { stage: "tenant_mismatch", tokenCalls: 0, probeCalls: 0,
+        configure: () => graphConfigFromEnv.mockReturnValue({ tenantId: A, clientId: "fixture", clientSecret: "fixture" }) },
+      { stage: "token", tokenCalls: 1, probeCalls: 0, configure: () => getGraphAppToken.mockResolvedValue(null) },
+      { stage: "permission", tokenCalls: 1, probeCalls: 1,
+        configure: () => probeRecipientEligibility.mockResolvedValue({ ok: false, reason: "http_error", status: 403 }) },
+    ];
+
+    it.each(failures)("keeps selected recipients and reports $stage without a blind retry", async ({ stage, tokenCalls, probeCalls, configure }) => {
+      configure();
+      const body = await (await submit(locale)).json();
+      const fields = body.task.value.card.content.body;
+      const message = fields.find((field: { type: string }) => field.type === "TextBlock").text;
+      expect(message).toBe(locale === "ko"
+        ? "Microsoft에 연결해 계정을 확인하지 못했습니다. BTY 관리자에게 Microsoft 연결 상태를 확인해 달라고 요청하세요. 선택한 사람과 입력한 내용은 유지했습니다."
+        : "BTY couldn’t connect to Microsoft to check these accounts. Ask your BTY administrator to check the Microsoft connection. Your selections have been kept.");
+      expect(fields).toContainEqual(expect.objectContaining({ id: "recipients", value: `${A},${B}` }));
+      expect(fields).toContainEqual(expect.objectContaining({ id: "hostFraming", value: "Please review" }));
+      expect(fields).toContainEqual(expect.objectContaining({ id: "trackingMode", value: "response" }));
+      expect(rpc).toHaveBeenCalledOnce();
+      expect(rpc).toHaveBeenCalledWith("bty_track_announcement_v1", expect.anything());
+      expect(getGraphAppToken).toHaveBeenCalledTimes(tokenCalls);
+      expect(probeRecipientEligibility).toHaveBeenCalledTimes(probeCalls);
+      expect(ensureActionCapture).not.toHaveBeenCalled();
+      expect(rememberTenantRoute).not.toHaveBeenCalled();
+      expect(console.error).toHaveBeenCalledWith("[track-announcement] recipient check unavailable", { stage });
+      const logs = JSON.stringify(vi.mocked(console.error).mock.calls);
+      for (const privateValue of [HOST, TID, A, B, "fixture-token", "Please review", "PRIVATE CHANNEL BODY"]) {
+        expect(logs).not.toContain(privateValue);
+      }
+    });
   });
 });

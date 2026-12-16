@@ -23,7 +23,8 @@ describe("V1 projections and Today membership",()=> {
   fixture.bty_tracked_announcements={...ann,tracking_mode:"response"};
   expect(await listMyAnnouncements(client,"person")).toHaveLength(1);
   fixture.response_submitted_at="now" as never;
-  expect(await listMyAnnouncements(client,"person")).toHaveLength(0);
+  expect(await listMyAnnouncements(client,"person")).toHaveLength(1);
+  expect(await listMyAnnouncements(client,"person",{scope:"past"})).toHaveLength(0);
  });
  it("legacy acknowledged rows retain the existing Today behavior",async()=> {
   const {client}=db({bty_tracked_announcement_recipients:[{...row,response:"ACKNOWLEDGED",responded_at:"legacy",bty_tracked_announcements:{...ann,tracking_mode:null}}]});

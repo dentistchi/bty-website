@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import type { TrackingEvidence } from "@/domain/announcement/trackingEvidence";
+import type { AnnouncementFocusRequest } from "@/domain/teams/announcementTarget";
 import NeedsYourResponse from "@/components/app-shell/NeedsYourResponse";
 import TrackingSent from "@/components/app-shell/TrackingSent";
 import { buildYesterdaySummary, type YesterdayCounts } from "@/domain/daily/yesterdaySummary";
@@ -197,6 +198,7 @@ function followUpTagTone(c: FollowUpCategory): string {
 export default function TodayHome({
   locale,
   refreshKey,
+  announcementFocus,
   onNavigate,
   onOpenItem,
   onOpenLeadershipFollowUp,
@@ -210,6 +212,7 @@ export default function TodayHome({
    * else on Today is derived from the viewer's own state and does not go stale behind their back.
    */
   refreshKey?: number;
+  announcementFocus?: AnnouncementFocusRequest | null;
   /** In-shell tab navigation for the deterministic fallback CTAs (no route reload). */
   onNavigate?: (tab: "learn" | "practice") => void;
   /**
@@ -663,7 +666,7 @@ export default function TodayHome({
 
         It carries no count and no badge. The obligation is to the person who asked, not to a number.
       */}
-      <NeedsYourResponse locale={loc} refreshKey={refreshKey} onOpenItems={setAnnouncementItems} />
+      <NeedsYourResponse locale={loc} refreshKey={refreshKey} focusRequest={announcementFocus?.role === "recipient" ? announcementFocus : null} onOpenItems={setAnnouncementItems} />
 
       {/*
         WHAT THIS PERSON ASKED OF OTHERS — placed directly after what others asked of them.
@@ -675,7 +678,7 @@ export default function TodayHome({
         Closes a measured gap: a real Track wrote correctly in Teams and the Host could not find it
         anywhere in BTY, because the owner-scoped route that serves this had no caller.
       */}
-      <TrackingSent locale={loc} refreshKey={refreshKey} />
+      <TrackingSent locale={loc} refreshKey={refreshKey} focusRequest={announcementFocus?.role === "host" ? announcementFocus : null} />
 
       {/*
         A DIFFERENT CATEGORY OF THING, PLACED LAST.

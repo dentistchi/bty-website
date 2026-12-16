@@ -235,7 +235,8 @@ export async function probeProfessionalProfile(token: string, aadObjectId: strin
 export type RecipientEligibility =
   | { ok: true; eligible: true; displayName: string | null }
   | { ok: true; eligible: false; reason: "disabled" | "not_member" }
-  | { ok: false; reason: "invalid_oid" | "not_found" | "http_error" | "network" };
+  | { ok: false; reason: "http_error"; status?: number }
+  | { ok: false; reason: "invalid_oid" | "not_found" | "network" };
 
 export async function probeRecipientEligibility(
   token: string,
@@ -253,7 +254,10 @@ export async function probeRecipientEligibility(
     if (!res.ok) {
       // Status only. A Graph error body can echo the object id and the tenant.
       console.error("[graph] recipient eligibility probe failed", { status: res.status });
-      return { ok: false, reason: "http_error" };
+      // An expired/revoked token or newly granted consent needs a fresh token on
+      // the next attempt. Invalidate only this token, preserving a concurrent refresh.
+      if ((res.status === 401 || res.status === 403) && cached?.token === token) cached = null;
+      return { ok: false, reason: "http_error", status: res.status };
     }
     const body = (await res.json()) as { id?: unknown; accountEnabled?: unknown; userType?: unknown; displayName?: unknown };
     if (typeof body.id !== "string" || body.id.toLowerCase() !== oid

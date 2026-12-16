@@ -7,7 +7,7 @@ import { buildProactiveMessage } from "./proactiveMessage";
 /**
  * Slice My Learning — Canonical Training History V1.
  *
- * The bot card stays a NOTIFICATION, and now carries NO navigation at all.
+ * The training completion card stays a notification with no navigation.
  *
  * A "View in My Learning" button lived here briefly. Real-iPhone evidence: a bot `Action.OpenUrl`
  * pointing at a personal-tab entity link leaves the Teams client before BTY is evaluated — the URL
@@ -59,8 +59,8 @@ describe("buildCompletionCard", () => {
   });
 });
 
-describe("no bot surface mints a BTY deep link any more", () => {
-  it("the product has no personal-app link builder left to reuse", () => {
+describe("training completion stays separate from the Track app handoff", () => {
+  it("the retired generic personal-app link builder is not restored", () => {
     expect(existsSync(join(process.cwd(), "src/domain/teams/personalAppLink.ts"))).toBe(false);
   });
 

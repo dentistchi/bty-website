@@ -10,6 +10,7 @@ import TrackConversation, { NewMessageBadge } from "./TrackConversation";
 import TodaySwipeAction, { type TodaySwipeTrayAction } from "./TodaySwipeAction";
 import { openSourceLink } from "@/lib/bty/teams/openSourceLink";
 import { hostTodayAction } from "@/domain/daily/todayDismissal";
+import type { AnnouncementFocusRequest } from "@/domain/teams/announcementTarget";
 
 /**
  * "Tracking" — what the Host asked for, and what came back. Today lane.
@@ -33,6 +34,7 @@ import { hostTodayAction } from "@/domain/daily/todayDismissal";
 type HostItem = Pick<HostAnnouncement, "trackingMode" | "tracking" | "audience"> & {
   id: string;
   hostFraming: string;
+  sharedSourceText?: string | null;
   createdAt: string;
   previewText: string | null;
   sourceUrl: string | null;
@@ -336,10 +338,16 @@ function Bucket({
   );
 }
 
-export default function TrackingSent({ locale, refreshKey }: { locale: string; refreshKey?: number }) {
+export default function TrackingSent({ locale, refreshKey, focusRequest }: {
+  locale: string; refreshKey?: number; focusRequest?: AnnouncementFocusRequest | null;
+}) {
   const t = COPY[locale === "ko" ? "ko" : "en"];
   const loc: Locale = locale === "ko" ? "ko" : "en";
   const [items, setItems] = useState<HostItem[] | null>(null);
+  const targetId = focusRequest?.announcementId;
+  const focusKey = focusRequest ? `${targetId}:${focusRequest.occurrence}` : null;
+  const cards = useRef(new Map<string, HTMLElement>());
+  const appliedFocus = useRef<string | null>(null);
   /**
    * ★ FAILURES ARE NOT ALL THE SAME THING (device FAIL, 2026-09-02T21:36Z).
    *
@@ -369,9 +377,9 @@ export default function TrackingSent({ locale, refreshKey }: { locale: string; r
      * re-reading the session is what makes a second attempt different from the first. A captured
      * token would make the retry identical to the request that just failed.
      */
-    const attempt = async (): Promise<Response | null> => {
+    const attempt = async (past = false): Promise<Response | null> => {
       try {
-        return await fetch("/api/bty/announcements/host", { credentials: "include", cache: "no-store" });
+        return await fetch(`/api/bty/announcements/host${past ? "?scope=past" : ""}`, { credentials: "include", cache: "no-store" });
       } catch {
         return null;
       }
@@ -414,9 +422,18 @@ export default function TrackingSent({ locale, refreshKey }: { locale: string; r
       setState("error");
       return;
     }
-    setItems(d.items);
+    const visible = [...d.items];
+    if (targetId && !visible.some(it => it.id === targetId)) {
+      const past = await attempt(true);
+      const history = past?.ok ? await past.json().catch(() => null) as { ok?: boolean; items?: HostItem[] } | null : null;
+      if (generation !== readGeneration.current) return;
+      if (history?.ok !== true || !Array.isArray(history.items)) { setState("error"); return; }
+      const target = history.items.find(it => it.id === targetId);
+      if (target) visible.push(target);
+    }
+    setItems(visible);
     setState("ready");
-  }, []);
+  }, [targetId]);
 
   /** The person whose Handled write is in flight. Scoped to one row, never a screen-level spinner. */
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -509,14 +526,40 @@ export default function TrackingSent({ locale, refreshKey }: { locale: string; r
 
 
   /*
-    Re-read on mount AND whenever Today is re-entered. `refreshKey` changes only on a real tab
-    press, so this is one request per deliberate return — not an interval, not a visibility
-    listener, and not a realtime channel.
+    Re-read on mount, when Today is re-entered, or when an exact Track notification is opened.
+    A separate coalesced resume listener below refreshes replies when the person returns to BTY;
+    there is no timer or realtime subscription.
   */
   useEffect(() => {
     void load();
     return () => { readGeneration.current++; };
-  }, [load, refreshKey]);
+  }, [load, refreshKey, focusRequest?.occurrence]);
+
+  useEffect(() => {
+    if (!focusKey || appliedFocus.current === focusKey || state !== "ready" || !targetId) return;
+    const card = cards.current.get(targetId);
+    if (!card) return;
+    appliedFocus.current = focusKey;
+    setOpenId(targetId);
+    card.focus({ preventScroll: true });
+    card.scrollIntoView?.({ block: "center", behavior: "smooth" });
+  }, [focusKey, items, state, targetId]);
+
+  useEffect(() => {
+    // One reread on a real return to BTY, with paired focus/visibility events coalesced.
+    let lastRead = Date.now();
+    const resume = () => {
+      if (document.visibilityState === "hidden" || Date.now() - lastRead < 1500) return;
+      lastRead = Date.now();
+      void load();
+    };
+    window.addEventListener("focus", resume);
+    document.addEventListener("visibilitychange", resume);
+    return () => {
+      window.removeEventListener("focus", resume);
+      document.removeEventListener("visibilitychange", resume);
+    };
+  }, [load]);
 
   if (state === "error") {
     return (
@@ -535,12 +578,17 @@ export default function TrackingSent({ locale, refreshKey }: { locale: string; r
   }
 
   // Nothing tracked is not a state worth a card — the lane simply is not there.
-  if (state === "loading" || !items || items.length === 0) return null;
+  if (state === "loading" || !items || (items.length === 0 && !targetId)) return null;
 
   return (
     <section className="flex flex-col gap-3" data-testid="tracking-sent">
-      <h2 className="text-xs font-medium uppercase tracking-[0.14em] text-white/55">{t.title}</h2>
-
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="text-xs font-medium uppercase tracking-[0.14em] text-white/55">{t.title}</h2>
+        <button type="button" className="min-h-11 text-xs text-white/65" onClick={() => void load()}>{loc === "ko" ? "응답 새로고침" : "Refresh responses"}</button>
+      </div>
+      {targetId && !items.some(it => it.id === targetId) ? <p role="status" data-testid="tracking-unavailable">
+        {loc === "ko" ? "이 Track을 열 수 없습니다. 계정과 요청을 확인해 주세요." : "This Track isn't available for this account."}
+      </p> : null}
       {items.map((it) => {
         const f = it.funnel;
         const r = it.responders;
@@ -595,6 +643,9 @@ export default function TrackingSent({ locale, refreshKey }: { locale: string; r
             busy={removing === it.id}
           >
           <article
+            ref={node => { if (node) cards.current.set(it.id, node); else cards.current.delete(it.id); }}
+            tabIndex={-1}
+            data-focused={it.id === targetId ? "1" : "0"}
             data-testid="tracking-item"
             data-announcement={it.id}
             data-status={it.status}
@@ -607,8 +658,10 @@ export default function TrackingSent({ locale, refreshKey }: { locale: string; r
               {it.hostFraming}
             </p>
 
-            {/* The captured message, quieter — context, not the headline. */}
-            {it.previewText ? (
+            {it.sharedSourceText ? <section aria-label={loc === "ko" ? "선택한 원본 메시지" : "Selected original message"}>
+              <h4 className="text-xs text-white/60">{loc === "ko" ? "선택한 원본 메시지" : "Selected original message"}</h4>
+              <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-6 text-white/75" data-testid="tracking-shared-source">{it.sharedSourceText}</p>
+            </section> : it.previewText ? (
               <p
                 className="border-l-2 border-white/15 pl-3 text-[0.82rem] leading-6 text-white/60"
                 data-testid="tracking-preview"
@@ -631,7 +684,7 @@ export default function TrackingSent({ locale, refreshKey }: { locale: string; r
               ) : null}
             </div>
 
-            {it.tracking && it.audience ? <AnnouncementTrackingSummary counts={it.tracking} audience={it.audience} locale={loc} /> : null}
+            {it.tracking && it.audience ? <AnnouncementTrackingSummary counts={it.tracking} audience={it.audience} locale={loc} focusKey={it.id === targetId ? focusKey : null} readOnly={it.status === "closed"} onChanged={load} /> : null}
             {/* Legacy conversation outcomes retain their original semantics. */}
             {!it.trackingMode ? <div className="flex flex-wrap gap-1.5" data-testid="tracking-funnel">
               <Count n={f.gotIt} label={t.gotIt} tone="gold" />

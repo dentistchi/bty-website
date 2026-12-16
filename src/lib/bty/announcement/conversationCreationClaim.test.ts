@@ -11,11 +11,11 @@ import { createClaimFake, makeRecipient, TTL_MS } from "@/lib/bty/announcement/n
 const resolveDisplayNames = vi.fn();
 const getBotFrameworkToken = vi.fn();
 const createOneOnOneConversation = vi.fn();
-const sendProactiveMessage = vi.fn();
+const sendProactiveCard = vi.fn();
 
 vi.mock("@/lib/bty/announcement/recipientDisplayName.server", () => ({ resolveDisplayNames }));
 vi.mock("@/lib/bty/teams/botToken.server", () => ({ getBotFrameworkToken }));
-vi.mock("@/lib/bty/teams/proactiveConversation.server", () => ({ createOneOnOneConversation, sendProactiveMessage }));
+vi.mock("@/lib/bty/teams/proactiveConversation.server", () => ({ createOneOnOneConversation, sendProactiveCard }));
 
 const OWNER = "81f08aa1-44a2-40b1-9190-7866151461a7";
 const notifyOf = async () => (await import("@/lib/bty/announcement/notifyRecipient.server")).notifyRecipient;
@@ -28,7 +28,7 @@ beforeEach(() => {
   resolveDisplayNames.mockResolvedValue(new Map([[OWNER, "Dr. Chi"]]));
   getBotFrameworkToken.mockResolvedValue({ ok: true, token: "tok" });
   createOneOnOneConversation.mockResolvedValue({ ok: true, conversationId: "19:conv" });
-  sendProactiveMessage.mockResolvedValue({ ok: true });
+  sendProactiveCard.mockResolvedValue({ ok: true });
 });
 
 describe("M — an AMBIGUOUS createConversation never leads to a second thread", () => {
@@ -43,7 +43,7 @@ describe("M — an AMBIGUOUS createConversation never leads to a second thread",
 
     // A thread may exist in Teams that nobody can name. Nothing is recorded as confirmed.
     expect(fake.convRefs.size).toBe(0);
-    expect(sendProactiveMessage).not.toHaveBeenCalled();
+    expect(sendProactiveCard).not.toHaveBeenCalled();
     const claim = [...fake.creationClaims.values()][0];
     expect(claim).toBeTruthy();
     expect(claim.createStartedAt).not.toBeNull();
@@ -68,7 +68,7 @@ describe("M — an AMBIGUOUS createConversation never leads to a second thread",
       .toEqual({ ok: false, reason: "conversation_creation_unknown" });
     // The whole point: expiry is NOT permission to repeat an outbound call whose result is unknown.
     expect(createOneOnOneConversation).toHaveBeenCalledTimes(1);
-    expect(sendProactiveMessage).not.toHaveBeenCalled();
+    expect(sendProactiveCard).not.toHaveBeenCalled();
     expect(fake.convRefs.size).toBe(0);
   });
 
@@ -163,12 +163,12 @@ describe("I — service_url and conversation_id are ONE coordinate", () => {
     const res = await notify(fake.admin, { recipientId: "r1", ownerUserId: OWNER, appId: "app" });
     expect(res).toEqual({ ok: true, conversationId: "19:existing", reused: true });
     expect(createOneOnOneConversation).not.toHaveBeenCalled();
-    expect(sendProactiveMessage).toHaveBeenCalledWith(expect.objectContaining({
+    expect(sendProactiveCard).toHaveBeenCalledWith(expect.objectContaining({
       serviceUrl: "https://where-the-thread-lives.example.net/emea/",
       conversationId: "19:existing",
     }));
     // The announcement's own coordinate is NOT what carried the message.
-    expect(sendProactiveMessage).not.toHaveBeenCalledWith(expect.objectContaining({
+    expect(sendProactiveCard).not.toHaveBeenCalledWith(expect.objectContaining({
       serviceUrl: "https://announcement.example.net/amer/",
     }));
   });

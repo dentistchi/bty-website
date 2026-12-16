@@ -28,7 +28,9 @@ import { resolveDisplayNames } from "./recipientDisplayName.server";
  * The participant projection never SELECTS `preview_text`, `source_metadata`, `external_key`,
  * `tenant_id`, `conversation_id` or the capture's channel/chat ids — so there is no code path on
  * which they could be forgotten and leak. A recipient sees the Host's own framing, which the Host
- * wrote knowing who would read it, plus a link that TEAMS still gates.
+ * wrote knowing who would read it, plus a link that TEAMS still gates. New Track announcements
+ * may also carry an explicitly shared message snapshot on the announcement itself. That narrow
+ * field never grants access to a personal capture's preview or metadata, including old captures.
  *
  * That matters concretely: the source may be a private-channel post, and being selected into a BTY
  * audience proves nothing about whether Teams would let you read the original.
@@ -42,9 +44,11 @@ type RecipientRow = {
   opened_at?: string | null;
   acknowledged_at?: string | null;
   response_submitted_at?: string | null;
+  response_text?: string | null;
   bty_tracked_announcements: {
     id: string;
     host_framing: string;
+    shared_source_text?: string | null;
     status: string;
     tracking_mode?: TrackingMode | null;
     // NULLABLE since 20260915: the Host's account may have been deleted while the Track survives.
@@ -81,7 +85,7 @@ export async function listMyAnnouncements(
         No source link is a smaller loss than the entire Track. `sourceUrl` becomes null and the
         card renders without a link; nothing is fabricated to fill the gap.
       */
-      "id, announcement_id, response, responded_at, opened_at, acknowledged_at, response_submitted_at, bty_tracked_announcements!inner(id, host_framing, status, tracking_mode, owner_user_id, bty_action_captures(source_url))",
+      "id, announcement_id, response, responded_at, response_text, opened_at, acknowledged_at, response_submitted_at, bty_tracked_announcements!inner(id, host_framing, shared_source_text, status, tracking_mode, owner_user_id, bty_action_captures(source_url))",
     )
     .eq("user_id", userId)
     /*
@@ -152,8 +156,20 @@ export async function listMyAnnouncements(
     .filter((r) => {
       const mode = r.bty_tracked_announcements?.tracking_mode;
       if (isTrackingMode(mode)) {
-        const pending = r.bty_tracked_announcements?.status !== "closed" && r.bty_tracked_announcements?.owner_user_id != null && !trackingComplete(evidenceOf(r, mode));
-        return scope === "today" ? pending : !pending;
+        const active = r.bty_tracked_announcements?.status !== "closed" && r.bty_tracked_announcements?.owner_user_id != null;
+        const pending = active && !trackingComplete(evidenceOf(r, mode));
+        if (pending) return scope === "today";
+        // A first answer completes the request for a reply; it does not end its conversation.
+        // A completed response stays reachable until this person removes it. A new Host message
+        // changes the activity version and brings a removed conversation back to Today.
+        const keepConversation = active && mode === "response";
+        const unreadHostMessages = active && unreadFrom(meta, r.id, "RECIPIENT", readIds) > 0;
+        if (keepConversation || unreadHostMessages) return isTrackInScope(scope, {
+          historical: false,
+          dismissedActivityVersion: dismissed.get(r.id) ?? null,
+          currentActivityVersion: recipientActivityVersion(meta.get(r.id) ?? []),
+        });
+        return scope === "past";
       }
       /*
         ★ ONE PREDICATE, TWO SCOPES. `past` is its negation, so a Track is in exactly one of the two
@@ -186,6 +202,8 @@ export async function listMyAnnouncements(
       announcementId: r.announcement_id,
       recipientId: r.id,
       hostFraming: r.bty_tracked_announcements?.host_framing ?? "",
+      sharedSourceText: r.bty_tracked_announcements?.shared_source_text ?? null,
+      responseText: r.response_text ?? null,
       hostDisplay: hostNames.get(r.bty_tracked_announcements?.owner_user_id ?? "") ?? null,
       sourceUrl: r.bty_tracked_announcements?.bty_action_captures?.source_url ?? null,
       // No owner = the Host's account is gone. The Track is readable and closed to new writing.
@@ -247,12 +265,15 @@ export async function respondToAnnouncement(
 }
 
 export type HostAnnouncement = {
+  sharedSourceText?: string | null;
   trackingMode?: TrackingMode | null;
   tracking?: ReturnType<typeof summariseTracking>;
   audience?: (TrackingEvidence & {
     recipientId: string;
     display: string | null;
     responseText: string | null;
+    unreadCount?: number;
+    messageCount?: number;
     signInStatus?: "waiting" | "notified";
   })[];
   id: string;
@@ -334,13 +355,14 @@ export async function listHostAnnouncements(
     // Note what is still absent even for the owner: tenant_id and conversation_id. A Host does not
     // need the wire identifiers to read their own run, and not selecting them is why no future
     // change can leak an unbound recipient's directory identity through this surface.
-    .select("id, host_framing, resolved_count, created_at, status, tracking_mode, bty_action_captures!inner(preview_text, source_url)")
+    .select("id, host_framing, shared_source_text, resolved_count, created_at, status, tracking_mode, bty_action_captures!inner(preview_text, source_url)")
     .eq("owner_user_id", ownerUserId)
     .order("created_at", { ascending: false })
     .returns<
       {
         id: string;
         host_framing: string;
+        shared_source_text?: string | null;
         resolved_count: number;
         created_at: string;
         status: string;
@@ -470,6 +492,8 @@ export async function listHostAnnouncements(
           recipientId: r.id,
           display: nameOf(r.user_id),
           responseText: r.response_text ?? null,
+          unreadCount: unreadFrom(threadMeta, r.id, "HOST", readIds),
+          messageCount: messageCountFrom(threadMeta, r.id),
           ...(r.user_id === null && r.bound_at === null
             ? { signInStatus: r.notified_at ? "notified" as const : "waiting" as const }
             : {}),
@@ -477,6 +501,7 @@ export async function listHostAnnouncements(
       } : {}),
       id: run.id,
       hostFraming: run.host_framing,
+      sharedSourceText: run.shared_source_text ?? null,
       createdAt: run.created_at,
       previewText: run.bty_action_captures?.preview_text ?? null,
       sourceUrl: run.bty_action_captures?.source_url ?? null,

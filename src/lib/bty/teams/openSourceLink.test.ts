@@ -180,7 +180,7 @@ describe("★ 8+9+10. nothing else moved", () => {
     expect(mine).not.toContain("requireConsentedUser");
   });
 
-  it("no database or API change was needed", () => {
+  it("keeps the historical opener scope and explicitly allows the new shared Track snapshot", () => {
     // This slice is client-side navigation only: the stored URL was already correct.
     const migrations = fs
       .readdirSync(path.join(process.cwd(), "supabase/migrations"))
@@ -193,6 +193,9 @@ describe("★ 8+9+10. nothing else moved", () => {
     // asks for: it still fails the moment SQL appears that nobody moved this line for, which is
     // the smuggled migration it exists to catch. What it never claimed is that the repository
     // would stop growing.
-    expect(unpinnedMigrationSources(migrations.filter((f) => f.slice(0, 14) > "20260917000000"))).toEqual([]);
+    // This later, separately tested Track change stores explicitly shared announcement
+    // content. It does not rewrite saved links or the private capture envelope.
+    const trackSnapshot = "20261215220000_bty_track_shared_content.sql";
+    expect(unpinnedMigrationSources(migrations.filter((f) => f.slice(0, 14) > "20260917000000" && f !== trackSnapshot))).toEqual([]);
   });
 });

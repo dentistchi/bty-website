@@ -41,6 +41,7 @@ const COPY = {
     empty: "No messages yet.",
     loading: "Loading the conversation…",
     loadFailed: "Couldn't load the conversation.",
+    refreshFailed: "Couldn't check for new replies.",
     sendFailed: "Couldn't send that.",
     tooLong: "That's too long to send.",
     retry: "Retry",
@@ -56,6 +57,7 @@ const COPY = {
     empty: "아직 메시지가 없습니다.",
     loading: "대화를 불러오는 중…",
     loadFailed: "대화를 불러오지 못했습니다.",
+    refreshFailed: "새 답장을 확인하지 못했습니다.",
     sendFailed: "보내지 못했습니다.",
     tooLong: "내용이 너무 깁니다.",
     retry: "다시 시도",
@@ -103,6 +105,7 @@ export default function TrackConversation({
   counterpartName,
   onChanged,
   readOnly,
+  refreshWhileOpen = false,
 }: {
   recipientId: string;
   locale: string;
@@ -115,6 +118,8 @@ export default function TrackConversation({
    * someone typing a reply before being told it cannot go anywhere.
    */
   readOnly?: boolean;
+  /** Modern response requests refresh while this conversation is visible. Legacy cards opt in separately. */
+  refreshWhileOpen?: boolean;
 }) {
   const loc: Locale = locale === "ko" ? "ko" : "en";
   const t = COPY[loc];
@@ -125,6 +130,14 @@ export default function TrackConversation({
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<"failed" | "too_long" | null>(null);
+  const [refreshFailed, setRefreshFailed] = useState(false);
+  const mounted = useRef(false);
+  const hasTranscript = useRef(false);
+  const activeLoad = useRef<Promise<void> | null>(null);
+  // A successful send invalidates a GET snapshot that began before that send was accepted.
+  const revision = useRef(0);
+  const onChangedRef = useRef(onChanged);
+  onChangedRef.current = onChanged;
 
   /**
    * ★ THE IDEMPOTENCY NONCE IS MINTED PER DRAFT, NOT PER REQUEST.
@@ -137,40 +150,86 @@ export default function TrackConversation({
   const nonce = useRef<string>("");
   if (!nonce.current) nonce.current = newNonce();
 
-  const load = useCallback(async () => {
-    try {
-      const res = await fetch(
-        `/api/bty/announcements/recipients/${encodeURIComponent(recipientId)}/thread`,
-        { credentials: "include", cache: "no-store" },
-      );
-      if (!res.ok) {
-        setState("error");
-        return;
+  const load = useCallback((): Promise<void> => {
+    // Focus, the timer and a send share one read. None can open an overlapping GET.
+    if (activeLoad.current) return activeLoad.current;
+    const startedAtRevision = revision.current;
+    const work = Promise.resolve().then(async () => {
+      if (!mounted.current || revision.current !== startedAtRevision) return;
+      try {
+        const res = await fetch(
+          `/api/bty/announcements/recipients/${encodeURIComponent(recipientId)}/thread`,
+          { credentials: "include", cache: "no-store" },
+        );
+        if (!res.ok) throw new Error("read_failed");
+        const d = (await res.json().catch(() => null)) as
+          | { ok?: boolean; role?: ThreadRole; messages?: ThreadMessage[] }
+          | null;
+        if (d?.ok !== true || !Array.isArray(d.messages)) throw new Error("read_failed");
+        if (!mounted.current || revision.current !== startedAtRevision) return;
+        hasTranscript.current = true;
+        setMessages(d.messages);
+        setRole(d.role ?? null);
+        setState("ready");
+        setRefreshFailed(false);
+        // The server marked the read; ask the parent to re-read its own unread count.
+        onChangedRef.current?.();
+      } catch {
+        if (!mounted.current || revision.current !== startedAtRevision) return;
+        // A background failure must not hide the readable transcript or the unsent draft.
+        if (hasTranscript.current) setRefreshFailed(true);
+        else setState("error");
       }
-      const d = (await res.json().catch(() => null)) as
-        | { ok?: boolean; role?: ThreadRole; messages?: ThreadMessage[] }
-        | null;
-      if (d?.ok !== true || !Array.isArray(d.messages)) {
-        setState("error");
-        return;
-      }
-      setMessages(d.messages);
-      setRole(d.role ?? null);
-      setState("ready");
-      /*
-        Opening the conversation moved this person's read cursor server-side, so the badge the
-        parent is still drawing is now stale. Telling the parent is what makes it disappear —
-        nothing is recomputed locally, the parent re-reads its own owner-scoped list.
-      */
-      onChanged?.();
-    } catch {
-      setState("error");
-    }
-  }, [recipientId, onChanged]);
+    });
+    const settled = work.finally(() => {
+      if (activeLoad.current === settled) activeLoad.current = null;
+    });
+    activeLoad.current = settled;
+    return settled;
+  }, [recipientId]);
 
   useEffect(() => {
-    void load();
+    mounted.current = true;
+    const currentRevision = ++revision.current;
+    hasTranscript.current = false;
+    setMessages(null);
+    setRole(null);
+    setState("loading");
+    setRefreshFailed(false);
+    setDraft("");
+    nonce.current = newNonce();
+    // A recipient change waits out any previous read; its result is invalidated by revision.
+    const previous = activeLoad.current;
+    void (async () => {
+      if (previous) await previous;
+      if (mounted.current && revision.current === currentRevision) await load();
+    })();
+    return () => {
+      mounted.current = false;
+      revision.current += 1;
+    };
   }, [load]);
+
+  useEffect(() => {
+    if (!refreshWhileOpen) return;
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const visible = () => document.visibilityState !== "hidden";
+    const clear = () => { if (timer !== undefined) clearInterval(timer); timer = undefined; };
+    const start = () => { if (visible()) timer = setInterval(() => { if (visible()) void load(); }, 15_000); };
+    const resume = () => {
+      clear();
+      if (visible()) { void load(); start(); }
+    };
+    const focus = () => { if (visible()) void load(); };
+    start();
+    window.addEventListener("focus", focus);
+    document.addEventListener("visibilitychange", resume);
+    return () => {
+      clear();
+      window.removeEventListener("focus", focus);
+      document.removeEventListener("visibilitychange", resume);
+    };
+  }, [refreshWhileOpen, load]);
 
   const send = useCallback(async () => {
     const body = draft.trim();
@@ -198,7 +257,10 @@ export default function TrackConversation({
       // Accepted. This text is settled, so the next thing typed is a new act and gets a new key.
       nonce.current = newNonce();
       setDraft("");
-      await load();
+      revision.current += 1;
+      const previous = activeLoad.current;
+      if (previous) await previous;
+      if (mounted.current) await load();
     } catch {
       setSendError("failed");
     } finally {
@@ -250,6 +312,11 @@ export default function TrackConversation({
       data-role={role ?? ""}
     >
       <p className="text-[0.72rem] font-medium uppercase tracking-[0.1em] text-white/50">{t.conversation}</p>
+
+      {refreshFailed ? <div role="status" data-testid="track-conversation-refresh-error" className="flex items-center gap-2 text-xs text-white/60">
+        <span>{t.refreshFailed}</span>
+        <button type="button" className="underline" onClick={() => void load()}>{t.retry}</button>
+      </div> : null}
 
       {list.length === 0 ? (
         <p className="text-[0.8rem] text-white/50" data-testid="track-conversation-empty">

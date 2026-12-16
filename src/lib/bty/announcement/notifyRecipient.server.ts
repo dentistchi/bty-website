@@ -1,9 +1,9 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { buildProactiveMessage } from "@/domain/teams/proactiveMessage";
+import { buildTrackNotificationCard } from "@/domain/teams/trackNotificationCard";
 import { getBotFrameworkToken } from "@/lib/bty/teams/botToken.server";
 import {
   createOneOnOneConversation,
-  sendProactiveMessage,
+  sendProactiveCard,
   type ConnectorFailure,
 } from "@/lib/bty/teams/proactiveConversation.server";
 import { resolveDisplayNames } from "@/lib/bty/announcement/recipientDisplayName.server";
@@ -126,15 +126,28 @@ export async function notifyRecipient(
   // Read the binding from the owner-scoped claimed row. A first-sign-in notice
   // contains only the next step, so the request's details stay in BTY.
   let needsFirstSignIn: boolean;
+  let announcementId: string;
+  let sourceUrl: string | null;
+  let trackingMode: "acknowledgment" | "response" | null;
   try {
     const { data: recipient, error: recipientError } = await admin
       .from("bty_tracked_announcement_recipients")
-      .select("user_id, bty_tracked_announcements!inner(owner_user_id)")
+      .select("user_id, announcement_id, bty_tracked_announcements!inner(owner_user_id, tracking_mode, bty_action_captures(source_url))")
       .eq("id", params.recipientId)
       .eq("bty_tracked_announcements.owner_user_id", params.ownerUserId)
-      .maybeSingle<{ user_id: string | null }>();
+      .maybeSingle<{
+        user_id: string | null;
+        announcement_id: string;
+        bty_tracked_announcements: {
+          tracking_mode: "acknowledgment" | "response" | null;
+          bty_action_captures: { source_url: string | null } | null;
+        } | null;
+      }>();
     if (recipientError || !recipient) return release("begin_failed");
     needsFirstSignIn = !recipient.user_id;
+    announcementId = recipient.announcement_id;
+    sourceUrl = recipient.bty_tracked_announcements?.bty_action_captures?.source_url ?? null;
+    trackingMode = recipient.bty_tracked_announcements?.tracking_mode ?? null;
   } catch {
     return release("begin_failed");
   }
@@ -252,10 +265,13 @@ export async function notifyRecipient(
 
   // The Host's name, from the provider-written identity — never `user_metadata`, never an email.
   const names = needsFirstSignIn ? null : await resolveDisplayNames(admin, [params.ownerUserId]);
-  const text = buildProactiveMessage({
+  const card = buildTrackNotificationCard({
+    announcementId,
     hostName: names?.get(params.ownerUserId) ?? null,
     hostFraming,
     needsFirstSignIn,
+    sourceUrl,
+    trackingMode,
   });
 
   /*
@@ -280,7 +296,7 @@ export async function notifyRecipient(
 
   // ---- 5. SEND ----
   // The PAIR: whichever row supplied the conversation also supplied its base URL.
-  const sent = await sendProactiveMessage({ token: token.token, serviceUrl: routingUrl, conversationId, text });
+  const sent = await sendProactiveCard({ token: token.token, serviceUrl: routingUrl, conversationId, card });
   if (!sent.ok) {
     // AMBIGUOUS: Teams may have accepted it. The lease and the send marker both stay, so this row
     // resolves to `delivery_unknown` and is never resent by machinery — only by a person who has

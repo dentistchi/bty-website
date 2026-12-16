@@ -2,7 +2,8 @@
 
 import { AnnouncementEvidenceCard } from "./AnnouncementEvidenceCard";
 import { isTrackingMode, type TrackingEvidence } from "@/domain/announcement/trackingEvidence";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { AnnouncementFocusRequest } from "@/domain/teams/announcementTarget";
 import { supabase } from "@/lib/supabase";
 import type { AnnouncementResponse } from "@/domain/announcement/trackedAnnouncement";
 import TrackConversation, { NewMessageBadge } from "./TrackConversation";
@@ -17,10 +18,9 @@ import { recipientTodayAction } from "@/domain/daily/todayDismissal";
  * something and is waiting — that is a different obligation from a training you were assigned and
  * from a thing you chose not to lose, and collapsing them would make all three mean less.
  *
- * WHAT IS SHOWN, AND WHAT CANNOT BE. The Host's own framing, and a link. NEVER the captured Teams
- * message: the source may be a private-channel post, and being selected into a BTY audience proves
- * nothing about whether Teams would let you read the original. The link is safe precisely because
- * Teams still decides — it opens Teams, which applies its own access rules.
+ * New Track requests show the message snapshot the sender explicitly shared, alongside their note.
+ * Older requests retain their source link. Capture previews and metadata are never used as fallback
+ * recipient content. Teams applies its access rules when the original source link is opened.
  *
  * THREE VISIBLE BUTTONS. No swipe, no dropdown, no confirmation dialog: a hidden gesture must never
  * be the only way to do a required thing, and the choices are the whole interaction. Answering is
@@ -33,6 +33,8 @@ type Item = Partial<TrackingEvidence> & {
   /** THIS person's own row — the address of their own private conversation, and nobody else's. */
   recipientId: string;
   hostFraming: string;
+  sharedSourceText?: string | null;
+  responseText?: string | null;
   hostDisplay: string | null;
   sourceUrl: string | null;
   response: AnnouncementResponse | null;
@@ -46,6 +48,7 @@ type Item = Partial<TrackingEvidence> & {
    * does not send it keeps the ordinary behaviour rather than turning every card read-only.
    */
   hostAvailable?: boolean;
+  status?: "active" | "closed";
 };
 
 type Locale = "en" | "ko";
@@ -99,9 +102,17 @@ const COPY = {
   },
 } as const;
 
-export default function NeedsYourResponse({ locale, refreshKey, onOpenItems }: { locale: Locale; refreshKey?: number; onOpenItems?: (items: TrackingEvidence[] | null) => void }) {
+export default function NeedsYourResponse({ locale, refreshKey, focusRequest, onOpenItems }: {
+  locale: Locale; refreshKey?: number; focusRequest?: AnnouncementFocusRequest | null;
+  onOpenItems?: (items: TrackingEvidence[] | null) => void;
+}) {
   const t = COPY[locale];
   const [items, setItems] = useState<Item[] | null>(null);
+  const readGeneration = useRef(0);
+  const cards = useRef(new Map<string, HTMLElement>());
+  const appliedFocus = useRef<string | null>(null);
+  const focusKey = focusRequest ? `${focusRequest.announcementId}:${focusRequest.occurrence}` : null;
+  const targetId = focusRequest?.announcementId;
   /**
    * ★ AN EMPTY LIST AND A FAILED REQUEST ARE NOT THE SAME THING (2026-09-02).
    *
@@ -131,10 +142,11 @@ export default function NeedsYourResponse({ locale, refreshKey, onOpenItems }: {
   const [failed, setFailed] = useState<string | null>(null);
 
   const load = useCallback(async () => {
+    const generation = ++readGeneration.current;
     /** One request, and at most ONE retry after re-reading the session for a rotated token. */
-    const attempt = async (): Promise<Response | null> => {
+    const attempt = async (past = false): Promise<Response | null> => {
       try {
-        return await fetch("/api/bty/announcements/mine", { credentials: "include", cache: "no-store" });
+        return await fetch(`/api/bty/announcements/mine${past ? "?scope=past" : ""}`, { credentials: "include", cache: "no-store" });
       } catch {
         return null;
       }
@@ -150,6 +162,7 @@ export default function NeedsYourResponse({ locale, refreshKey, onOpenItems }: {
       res = await attempt();
     }
 
+    if (generation !== readGeneration.current) return;
     if (!res || !res.ok) {
       onOpenItems?.(null);
       setLoadState("error");
@@ -157,19 +170,41 @@ export default function NeedsYourResponse({ locale, refreshKey, onOpenItems }: {
     }
 
     const d = (await res.json().catch(() => null)) as { items?: Item[] } | null;
-    setItems(Array.isArray(d?.items) ? d!.items! : []);
-    onOpenItems?.((d?.items ?? []).filter(it => isTrackingMode(it.trackingMode)).map(it => ({ trackingMode: it.trackingMode!, openedAt: it.openedAt ?? null, acknowledgedAt: it.acknowledgedAt ?? null, responseSubmittedAt: it.responseSubmittedAt ?? null })));
+    if (generation !== readGeneration.current) return;
+    if (!Array.isArray(d?.items)) { setLoadState("error"); onOpenItems?.(null); return; }
+    const visible = [...d.items];
+    // A notification remains useful after completion. Only the requested record from this person's
+    // owned history is added; the rest of Past never becomes part of Today.
+    if (targetId && !visible.some(it => it.announcementId === targetId)) {
+      const past = await attempt(true);
+      const history = past?.ok ? await past.json().catch(() => null) as { items?: Item[] } | null : null;
+      if (generation !== readGeneration.current) return;
+      if (!Array.isArray(history?.items)) { setLoadState("error"); onOpenItems?.(null); return; }
+      const target = history.items.find(it => it.announcementId === targetId);
+      if (target) visible.push(target);
+    }
+    setItems(visible);
+    onOpenItems?.(d.items.filter(it => isTrackingMode(it.trackingMode)).map(it => ({ trackingMode: it.trackingMode!, openedAt: it.openedAt ?? null, acknowledgedAt: it.acknowledgedAt ?? null, responseSubmittedAt: it.responseSubmittedAt ?? null })));
     setLoadState("ready");
-  }, [onOpenItems]);
+  }, [onOpenItems, targetId]);
 
   /*
-    Re-read on mount AND whenever Today is re-entered. `refreshKey` changes only on a real tab
-    press, so this is one request per deliberate return — not an interval, not a visibility
-    listener, and not a realtime channel.
+    Re-read on mount, Today re-entry and each exact notification request. No polling or realtime
+    subscription; all reads keep the same authenticated owner scope.
   */
   useEffect(() => {
     void load();
-  }, [load, refreshKey]);
+    return () => { readGeneration.current++; };
+  }, [load, refreshKey, focusRequest?.occurrence]);
+
+  useEffect(() => {
+    if (!focusKey || appliedFocus.current === focusKey || loadState !== "ready" || !targetId) return;
+    const card = cards.current.get(targetId);
+    if (!card) return;
+    appliedFocus.current = focusKey;
+    card.focus({ preventScroll: true });
+    card.scrollIntoView?.({ block: "center", behavior: "smooth" });
+  }, [focusKey, items, loadState, targetId]);
 
   const respond = useCallback(
     async (id: string, response: AnnouncementResponse, text?: string) => {
@@ -250,15 +285,31 @@ export default function NeedsYourResponse({ locale, refreshKey, onOpenItems }: {
   }
 
   // Nothing to answer is not a state worth a card — the lane simply is not there.
-  if (loadState === "loading" || !items || items.length === 0) return null;
+  if (loadState === "loading" || !items || (items.length === 0 && !targetId)) return null;
 
   return (
     <section className="flex flex-col gap-3" data-testid="needs-your-response">
       <h2 className="text-xs font-medium uppercase tracking-[0.14em] text-white/55">{items.some(it => isTrackingMode(it.trackingMode)) ? (locale === "ko" ? "공지" : "Announcements") : t.title}</h2>
 
+      {targetId && !items.some(it => it.announcementId === targetId) ? <p role="status" data-testid="announcement-unavailable">
+        {locale === "ko" ? "이 요청을 열 수 없습니다. 계정과 요청을 확인해 주세요." : "This request isn't available for this account."}
+      </p> : null}
       {items.map((it) => {
-        if (isTrackingMode(it.trackingMode)) return <AnnouncementEvidenceCard key={it.announcementId}
-          item={{ ...it, trackingMode: it.trackingMode, openedAt: it.openedAt ?? null, acknowledgedAt: it.acknowledgedAt ?? null, responseSubmittedAt: it.responseSubmittedAt ?? null }} locale={locale} onChanged={load} />;
+        if (isTrackingMode(it.trackingMode)) {
+          const evidence = { trackingMode: it.trackingMode, openedAt: it.openedAt ?? null,
+            acknowledgedAt: it.acknowledgedAt ?? null, responseSubmittedAt: it.responseSubmittedAt ?? null };
+          const action = recipientTodayAction({ response: it.response, unreadCount: it.unreadCount,
+            hostAvailable: it.hostAvailable, trackingEvidence: evidence });
+          return <div key={it.announcementId} className="flex flex-col gap-1">
+            <AnnouncementEvidenceCard item={{ ...it, ...evidence }} locale={locale} onChanged={load}
+              focusKey={it.announcementId === targetId ? focusKey : null} />
+            {action.removable ? <button type="button" disabled={removing === it.recipientId}
+              data-testid="announcement-remove" className="min-h-11 self-end px-2 text-xs text-white/55 hover:text-white/80 disabled:opacity-50"
+              onClick={() => void removeFromToday(it.recipientId)}>
+              {locale === "ko" ? "오늘에서 치우기" : "Remove from Today"}
+            </button> : null}
+          </div>;
+        }
         const answered = it.response !== null;
         /*
           ★ NO HOST, NO NEW WORDS — AND THE SURFACE SAYS SO BEFORE ANYBODY TRIES.
@@ -339,6 +390,9 @@ export default function NeedsYourResponse({ locale, refreshKey, onOpenItems }: {
             busy={removing === it.recipientId}
           >
           <article
+            ref={node => { if (node) cards.current.set(it.announcementId, node); else cards.current.delete(it.announcementId); }}
+            tabIndex={-1}
+            data-focused={it.announcementId === targetId ? "1" : "0"}
             data-testid="announcement-item"
             data-answered={answered ? "1" : "0"}
             data-removable={act.removable ? "1" : "0"}

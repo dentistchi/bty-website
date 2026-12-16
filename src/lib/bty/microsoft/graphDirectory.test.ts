@@ -194,6 +194,39 @@ describe("the app-only token", () => {
 });
 
 describe("the recipient directory check", () => {
+  it.each([401, 403])("refreshes a refused cached token on retry after HTTP %i", async status => {
+    const config = { tenantId: TENANT, clientId: "client", clientSecret: "secret" };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ access_token: "old-token", expires_in: 3600 }) })
+      .mockResolvedValueOnce({ ok: false, status })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ access_token: "new-token", expires_in: 3600 }) });
+    vi.stubGlobal("fetch", fetchMock);
+    const token = await getGraphAppToken(config);
+    expect(token).toBe("old-token");
+    await probeRecipientEligibility(token!, OID);
+    expect(await getGraphAppToken(config)).toBe("new-token");
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps a concurrently refreshed token when an older request fails", async () => {
+    const config = { tenantId: TENANT, clientId: "client", clientSecret: "secret" };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ access_token: "new-token", expires_in: 3600 }) })
+      .mockResolvedValueOnce({ ok: false, status: 403 });
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await getGraphAppToken(config)).toBe("new-token");
+    await probeRecipientEligibility("old-token", OID);
+    expect(await getGraphAppToken(config)).toBe("new-token");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([401, 403, 429, 503])("preserves HTTP %i for diagnosing verification failures without reading the body", async status => {
+    const json = vi.fn();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status, json }));
+    expect(await probeRecipientEligibility("token", OID)).toEqual({ ok: false, reason: "http_error", status });
+    expect(json).not.toHaveBeenCalled();
+  });
+
   it("checks the exact selected object and uses the caller's deadline", async () => {
     const signal = new AbortController().signal;
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({

@@ -12,11 +12,13 @@
  * `NeedsYourResponse`, from the real `/mine` shape.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent, within, cleanup, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, within, cleanup, waitFor, act } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import NeedsYourResponse from "./NeedsYourResponse";
 import TrackingSent from "./TrackingSent";
+import TrackConversation from "./TrackConversation";
+import AnnouncementConversation from "./AnnouncementConversation";
 
 const read = (p: string) => readFileSync(join(process.cwd(), p), "utf8");
 
@@ -52,7 +54,7 @@ function stubFetch() {
           });
           return ok({ ok: true, messageId: "m-x", role: threads[id].role, duplicate: false });
         }
-        return ok({ ok: true, role: threads[id].role, messages: threads[id].messages });
+        return ok({ ok: true, role: threads[id].role, messages: [...threads[id].messages] });
       }
     }
     if (u.includes("/api/bty/announcements/mine")) return ok({ ok: true, items: mine });
@@ -112,6 +114,7 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 /* ─────────────────────────  RECIPIENT UX  ───────────────────────── */
@@ -478,5 +481,161 @@ describe("★ N — the original Track response path still works exactly as it d
     render(<NeedsYourResponse locale="en" />);
     await openConvo();
     expect((await screen.findByTestId("announcement-answered")).textContent).toBe("You said: Got it");
+  });
+});
+
+/* Modern response conversations stay current while open, without resetting a draft. */
+describe("visible ongoing conversation refresh", () => {
+  const ok = (body: unknown) => ({ ok: true, status: 200, json: async () => body }) as Response;
+  const settle = async () => { await act(async () => { await Promise.resolve(); }); };
+  const tick = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
+  const gets = (spy: ReturnType<typeof vi.fn>) => spy.mock.calls.filter(([, init]) => init?.method !== "POST");
+  const message = (id: string, body: string): Msg => ({ id, authorRole: "HOST", authorDisplay: "Dr. Chi", body, createdAt: "2026-12-15T21:14:00Z" });
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  });
+
+  it("receives the other person's reply within the refresh interval and preserves the draft", async () => {
+    const spy = stubFetch();
+    render(<AnnouncementConversation recipientId={R_A} locale="en" role="RECIPIENT" initialResponseText="Ready." initialResponseAt="2026-12-15T21:14:00Z" />);
+    await settle();
+    fireEvent.change(screen.getByTestId("track-reply-input"), { target: { value: "Still writing my answer" } });
+    threads[R_A].messages.push(message("new-host", "Please also check the supplies."));
+    expect(screen.queryByText("Please also check the supplies.")).toBeNull();
+    await tick(15_000);
+    expect(screen.getByText("Please also check the supplies.")).toBeTruthy();
+    expect((screen.getByTestId("track-reply-input") as HTMLTextAreaElement).value).toBe("Still writing my answer");
+    expect(gets(spy)).toHaveLength(2);
+    expect(posted).toEqual([]);
+  });
+
+  it("pauses hidden polling, refreshes on return and stops all future reads after unmount", async () => {
+    const visibility = vi.spyOn(document, "visibilityState", "get");
+    const spy = stubFetch();
+    const view = render(<TrackConversation recipientId={R_A} locale="en" refreshWhileOpen />);
+    await settle();
+    expect(gets(spy)).toHaveLength(1);
+    visibility.mockReturnValue("hidden");
+    fireEvent(document, new Event("visibilitychange"));
+    fireEvent(window, new Event("focus"));
+    await tick(60_000);
+    expect(gets(spy)).toHaveLength(1);
+    threads[R_A].messages.push(message("return", "Welcome back."));
+    visibility.mockReturnValue("visible");
+    fireEvent(document, new Event("visibilitychange"));
+    await settle();
+    expect(screen.getByText("Welcome back.")).toBeTruthy();
+    expect(gets(spy)).toHaveLength(2);
+    fireEvent(window, new Event("focus")); // Even a queued refresh cannot start after unmount.
+    view.unmount();
+    fireEvent(window, new Event("focus"));
+    await tick(60_000);
+    expect(gets(spy)).toHaveLength(2);
+  });
+
+  it("coalesces focus and timer events while a read is pending", async () => {
+    const spy = stubFetch();
+    render(<TrackConversation recipientId={R_A} locale="en" refreshWhileOpen />);
+    await settle();
+    let finish: (res: Response) => void = () => {};
+    spy.mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }));
+    fireEvent(window, new Event("focus"));
+    await settle();
+    fireEvent(window, new Event("focus"));
+    fireEvent(window, new Event("focus"));
+    await tick(45_000);
+    expect(gets(spy)).toHaveLength(2);
+    await act(async () => { finish(ok({ ok: true, role: "RECIPIENT", messages: [message("one", "One new reply.")] })); });
+    expect(screen.getByText("One new reply.")).toBeTruthy();
+  });
+
+  it("never replaces a newly accepted send with a snapshot that began before the send", async () => {
+    threads[R_A].messages = [message("base", "Already visible.")];
+    const spy = stubFetch();
+    const real = spy.getMockImplementation()!;
+    render(<TrackConversation recipientId={R_A} locale="en" refreshWhileOpen />);
+    await settle();
+    let releaseOld: (res: Response) => void = () => {};
+    let releaseNew: (res: Response) => void = () => {};
+    let reads = 0;
+    spy.mockImplementation((url: unknown, init?: RequestInit) => {
+      if (init?.method === "POST") return real(url, init);
+      reads += 1;
+      return new Promise<Response>(resolve => { if (reads === 1) releaseOld = resolve; else releaseNew = resolve; });
+    });
+    fireEvent(window, new Event("focus"));
+    await settle();
+    fireEvent.change(screen.getByTestId("track-reply-input"), { target: { value: "My accepted reply." } });
+    fireEvent.click(screen.getByTestId("track-reply-send"));
+    await settle();
+    expect(posted).toHaveLength(1);
+    expect(reads).toBe(1); // The post-send read waits; it does not overlap the pending GET.
+    await act(async () => { releaseOld(ok({ ok: true, role: "RECIPIENT", messages: [message("stale", "This stale snapshot must not appear.")] })); });
+    expect(reads).toBe(2);
+    expect(screen.queryByText("This stale snapshot must not appear.")).toBeNull();
+    expect(screen.getByText("Already visible.")).toBeTruthy();
+    await act(async () => { releaseNew(ok({ ok: true, role: "RECIPIENT", messages: [...threads[R_A].messages] })); });
+    expect(screen.getByText("My accepted reply.")).toBeTruthy();
+    expect(screen.queryByText("This stale snapshot must not appear.")).toBeNull();
+  });
+
+  it("retains the transcript, failed-send draft and nonce after a background read fails", async () => {
+    threads[R_A].messages = [message("existing", "Existing conversation.")];
+    const spy = stubFetch();
+    const real = spy.getMockImplementation()!;
+    let failPost = true;
+    spy.mockImplementation(async (url: unknown, init?: RequestInit) => {
+      if (init?.method === "POST" && failPost) {
+        failPost = false;
+        posted.push({ url: String(url), body: JSON.parse(String(init.body)) });
+        return { ok: false, status: 500 } as Response;
+      }
+      return real(url, init);
+    });
+    render(<TrackConversation recipientId={R_A} locale="en" refreshWhileOpen />);
+    await settle();
+    fireEvent.change(screen.getByTestId("track-reply-input"), { target: { value: "Keep my words" } });
+    fireEvent.click(screen.getByTestId("track-reply-send"));
+    await settle();
+    expect(screen.getByTestId("track-reply-error")).toBeTruthy();
+    spy.mockResolvedValueOnce({ ok: false, status: 503 } as Response);
+    fireEvent(window, new Event("focus"));
+    await settle();
+    expect(screen.getByTestId("track-conversation-refresh-error")).toBeTruthy();
+    expect(screen.getByText("Existing conversation.")).toBeTruthy();
+    expect((screen.getByTestId("track-reply-input") as HTMLTextAreaElement).value).toBe("Keep my words");
+    expect(screen.getByTestId("track-reply-error")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("track-reply-send"));
+    await settle();
+    expect(posted).toHaveLength(2);
+    expect(posted[1].body.clientMessageId).toBe(posted[0].body.clientMessageId);
+    expect(screen.getByText("Keep my words")).toBeTruthy();
+    expect(screen.queryByTestId("track-conversation-refresh-error")).toBeNull();
+  });
+
+  it("does not re-fetch just because a parent's onChanged callback has a new identity", async () => {
+    const spy = stubFetch();
+    const first = vi.fn();
+    const view = render(<TrackConversation recipientId={R_A} locale="en" refreshWhileOpen onChanged={first} />);
+    await settle();
+    const next = vi.fn();
+    view.rerender(<TrackConversation recipientId={R_A} locale="en" refreshWhileOpen onChanged={next} />);
+    await settle();
+    expect(gets(spy)).toHaveLength(1);
+    expect(first).toHaveBeenCalledOnce();
+    await tick(15_000);
+    expect(gets(spy)).toHaveLength(2);
+    expect(next).toHaveBeenCalledOnce();
+  });
+
+  it("keeps legacy conversations on their existing explicit refresh behavior", async () => {
+    const spy = stubFetch();
+    render(<TrackConversation recipientId={R_A} locale="en" />);
+    await settle();
+    fireEvent(window, new Event("focus"));
+    await tick(45_000);
+    expect(gets(spy)).toHaveLength(1);
   });
 });

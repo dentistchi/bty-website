@@ -141,7 +141,7 @@ export async function readThread(
 
 export type PostMessageResult =
   | { ok: true; role: ThreadRole; messageId: string; duplicate: boolean; reopened: boolean }
-  | { ok: false; reason: "not_found" | "host_unavailable" | "empty_message" | "message_too_long" | "failed" };
+  | { ok: false; reason: "not_found" | "host_unavailable" | "closed" | "empty_message" | "message_too_long" | "failed" };
 
 /**
  * Append one message.
@@ -195,6 +195,7 @@ export async function postThreadMessage(
     them "no such thing" would be untrue about a conversation they are looking at.
   */
   if (result === "host_unavailable") return { ok: false, reason: "host_unavailable" };
+  if (result === "closed") return { ok: false, reason: "closed" };
   if (result === "empty_message") return { ok: false, reason: "empty_message" };
   if (result === "message_too_long") return { ok: false, reason: "message_too_long" };
   return { ok: false, reason: "failed" };

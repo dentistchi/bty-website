@@ -1,17 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { scheduleActionReceipt } from "./actionReceipt.server";
 
-const { after, getBotFrameworkToken, resolveTeamsConversation, sendProactiveMessage } = vi.hoisted(() => ({
+const { after, getBotFrameworkToken, resolveTeamsConversation, sendProactiveMessage, sendProactiveCard } = vi.hoisted(() => ({
   after: vi.fn<(callback: () => Promise<void>) => void>(),
   getBotFrameworkToken: vi.fn(),
   resolveTeamsConversation: vi.fn(),
   sendProactiveMessage: vi.fn(),
+  sendProactiveCard: vi.fn(),
 }));
 
 vi.mock("next/server", () => ({ after }));
 vi.mock("./botToken.server", () => ({ getBotFrameworkToken }));
 vi.mock("./resolveTeamsConversation.server", () => ({ resolveTeamsConversation }));
-vi.mock("./proactiveConversation.server", () => ({ sendProactiveMessage }));
+vi.mock("./proactiveConversation.server", () => ({ sendProactiveMessage, sendProactiveCard }));
 
 const admin = {} as never;
 const serviceUrl = "https://smba.trafficmanager.net/emea/";
@@ -26,6 +27,7 @@ beforeEach(() => {
   getBotFrameworkToken.mockResolvedValue({ ok: true, token: "connector-token" });
   resolveTeamsConversation.mockResolvedValue({ ok: true, serviceUrl, conversationId: "personal-bty-chat" });
   sendProactiveMessage.mockResolvedValue({ ok: true });
+  sendProactiveCard.mockResolvedValue({ ok: true });
 });
 
 afterEach(() => {
@@ -49,6 +51,33 @@ describe("Teams private action receipt", () => {
     expect(sendProactiveMessage).toHaveBeenCalledWith({
       token: "connector-token", serviceUrl, conversationId: "personal-bty-chat", text,
     });
+  });
+
+  it("opens the committed Track response summary with its context, without another text receipt", async () => {
+    const announcementId = "bbbbbbbb-0000-4000-8000-000000000001";
+    scheduleActionReceipt(admin, {
+      ...input, action: "track", locale: "en", announcementId,
+      hostFraming: "Confirm the equipment is ready.",
+      sourceUrl: "https://teams.microsoft.com/l/message/19%3Achat/123",
+    });
+    await runAfterResponse();
+    expect(sendProactiveMessage).not.toHaveBeenCalled();
+    expect(sendProactiveCard).toHaveBeenCalledOnce();
+    const sent = sendProactiveCard.mock.calls[0][0];
+    expect(sent).toMatchObject({ token: "connector-token", serviceUrl, conversationId: "personal-bty-chat" });
+    expect(JSON.stringify(sent.card)).toContain("Confirm the equipment is ready.");
+    expect(sent.card.actions[0].title).toBe("View responses in BTY");
+    const context = JSON.parse(new URL(sent.card.actions[0].url).searchParams.get("context")!);
+    expect(context.subEntityId).toContain(`announcement=${announcementId}`);
+    expect(context.subEntityId).toContain("announcementRole=host");
+  });
+
+  it("does not retry a Track card after an ambiguous send", async () => {
+    sendProactiveCard.mockResolvedValue({ ok: false, ambiguous: true, failure: "unreachable" });
+    scheduleActionReceipt(admin, { ...input, action: "track", locale: "en", announcementId: "bbbbbbbb-0000-4000-8000-000000000001", hostFraming: "Confirm it." });
+    await runAfterResponse();
+    expect(sendProactiveCard).toHaveBeenCalledOnce();
+    expect(sendProactiveMessage).not.toHaveBeenCalled();
   });
 
   it("does not fall back to the source chat when the personal bot is not installed", async () => {

@@ -23,30 +23,31 @@ function walk(dir: string, out: string[] = []): string[] {
   return out;
 }
 
-describe("the bot links nowhere at all", () => {
-  /*
-    REVERSED, ON DEVICE EVIDENCE. This once asserted that "Open BTY" must be a Personal App entity
-    link rather than a web address. A fresh real-iPhone tap proved BOTH are wrong: an entity link
-    302s to Microsoft's `dl/launcher` web page, so the Teams client is left before BTY is evaluated
-    either way. There is no bot-side route into the personal app, so the bot carries no BTY link.
-  */
-  it("the proactive notification carries no link of any kind", () => {
+describe("Track navigation uses the personal app instead of a bare BTY web URL", () => {
+  // Track now has an explicit app handoff. Device navigation remains a release check;
+  // this exception does not reintroduce browser links into training completion cards.
+  it("the proactive text fallback carries no browser link", () => {
     const src = readFileSync(join(ROOT, "lib/bty/announcement/notifyRecipient.server.ts"), "utf8");
     expect(src).not.toContain("buildPersonalAppLink");
     expect(src).not.toMatch(/const OPEN_URL =/);
     const msg = readFileSync(join(ROOT, "domain/teams/proactiveMessage.ts"), "utf8");
     expect(msg).not.toContain("openUrl");
-    expect(msg).not.toContain("Open BTY");
+    expect(msg).not.toContain("https://arena.btydaily.com");
   });
 
-  it("no card action anywhere opens a URL", () => {
+  it("URL actions stay confined to the explicit Track app handoff", () => {
     /*
       Comments are stripped first: an explanation of why `Action.OpenUrl` must not be used is not
       an occurrence of it, and a guard that cannot tell those apart forces the reasoning out of
       the file it belongs in.
     */
     const code = (file: string) => readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
+    const trackHandoffs = new Set([
+      join(ROOT, "domain/teams/trackNotificationCard.ts"),
+      join(ROOT, "domain/teams/trackChatGuidance.ts"),
+    ]);
     for (const file of walk(join(ROOT, "domain/teams")).concat(walk(join(ROOT, "lib/bty/foundry/teams")))) {
+      if (trackHandoffs.has(file)) continue;
       expect(code(file), file.replace(ROOT, "src")).not.toContain("Action.OpenUrl");
     }
   });

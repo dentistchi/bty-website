@@ -51,6 +51,7 @@ const POST_STATUS: Record<string, number> = {
     caller for a state they could not have known about.
   */
   host_unavailable: 409,
+  closed: 409,
   empty_message: 400,
   message_too_long: 400,
   failed: 500,

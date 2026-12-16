@@ -180,7 +180,7 @@ export function createClaimFake(recipients: FakeRecipient[]) {
             if (column === "id") recipientId = value;
             return query;
           },
-          maybeSingle: async () => ({ data: find(recipientId) ? { user_id: "linked-user" } : null, error: null }),
+          maybeSingle: async () => ({ data: find(recipientId) ? { user_id: "linked-user", announcement_id: "bbbbbbbb-0000-4000-8000-000000000001", bty_tracked_announcements: { tracking_mode: "response", bty_action_captures: null } } : null, error: null }),
         };
         return query;
       },

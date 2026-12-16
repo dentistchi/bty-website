@@ -14,13 +14,13 @@ import { createClaimFake, makeRecipient, TTL_MS } from "@/lib/bty/announcement/n
 const resolveDisplayNames = vi.fn();
 const getBotFrameworkToken = vi.fn();
 const createOneOnOneConversation = vi.fn();
-const sendProactiveMessage = vi.fn();
+const sendProactiveCard = vi.fn();
 
 vi.mock("@/lib/bty/announcement/recipientDisplayName.server", () => ({ resolveDisplayNames }));
 vi.mock("@/lib/bty/teams/botToken.server", () => ({ getBotFrameworkToken }));
 vi.mock("@/lib/bty/teams/proactiveConversation.server", () => ({
   createOneOnOneConversation,
-  sendProactiveMessage,
+  sendProactiveCard,
 }));
 
 const OWNER = "81f08aa1-44a2-40b1-9190-7866151461a7";
@@ -35,7 +35,7 @@ beforeEach(() => {
   resolveDisplayNames.mockResolvedValue(new Map([[OWNER, "Dr. Chi"]]));
   getBotFrameworkToken.mockResolvedValue({ ok: true, token: "tok" });
   createOneOnOneConversation.mockImplementation(() => slow({ ok: true, conversationId: "19:conv" }));
-  sendProactiveMessage.mockImplementation(() => slow({ ok: true }));
+  sendProactiveCard.mockImplementation(() => slow({ ok: true }));
 });
 
 describe("GATE 1 — same recipient, simultaneous requests", () => {
@@ -50,7 +50,7 @@ describe("GATE 1 — same recipient, simultaneous requests", () => {
       notify(fake.admin, { recipientId: "r1", ownerUserId: OWNER, appId: "app" }),
     ]);
 
-    expect(sendProactiveMessage).toHaveBeenCalledTimes(1);
+    expect(sendProactiveCard).toHaveBeenCalledTimes(1);
     const outcomes = [a, b];
     expect(outcomes.filter((o) => o.ok)).toHaveLength(1);
     expect(outcomes.filter((o) => !o.ok && o.reason === "in_progress")).toHaveLength(1);
@@ -81,7 +81,7 @@ describe("GATE 1 — same recipient, simultaneous requests", () => {
     getBotFrameworkToken.mockResolvedValue({ ok: true, token: "tok" });
     const again = await notify(fake.admin, { recipientId: "r1", ownerUserId: OWNER, appId: "app" });
     expect(again).toEqual({ ok: false, reason: "already_notified" });
-    expect(sendProactiveMessage).not.toHaveBeenCalled();
+    expect(sendProactiveCard).not.toHaveBeenCalled();
   });
 });
 
@@ -105,7 +105,7 @@ describe("GATE 1 — the lease, and what expiry does and does not permit", () =>
     const r = makeRecipient();
     const fake = createClaimFake([r]);
     const notify = await notifyOf();
-    sendProactiveMessage.mockResolvedValue({ ok: false, failure: "throttled", ambiguous: false });
+    sendProactiveCard.mockResolvedValue({ ok: false, failure: "throttled", ambiguous: false });
     expect(await notify(fake.admin, { recipientId: "r1", ownerUserId: OWNER, appId: "app" }))
       .toEqual({ ok: false, reason: "throttled" });
     expect(r.claimToken).toBeNull();
@@ -117,7 +117,7 @@ describe("GATE 1 — the lease, and what expiry does and does not permit", () =>
     const r = makeRecipient();
     const fake = createClaimFake([r]);
     const notify = await notifyOf();
-    sendProactiveMessage.mockResolvedValue({ ok: false, failure: "unreachable", ambiguous: true });
+    sendProactiveCard.mockResolvedValue({ ok: false, failure: "unreachable", ambiguous: true });
     expect(await notify(fake.admin, { recipientId: "r1", ownerUserId: OWNER, appId: "app" }))
       .toEqual({ ok: false, reason: "delivery_unknown" });
     expect(r.claimToken).not.toBeNull();
@@ -138,7 +138,7 @@ describe("GATE 1 — the lease, and what expiry does and does not permit", () =>
     getBotFrameworkToken.mockResolvedValue({ ok: true, token: "tok" });
     const res = await notify(fake.admin, { recipientId: "r1", ownerUserId: OWNER, appId: "app" });
     expect(res.ok).toBe(true);
-    expect(sendProactiveMessage).toHaveBeenCalledTimes(1);
+    expect(sendProactiveCard).toHaveBeenCalledTimes(1);
   });
 
   it("an expired lease WITH a send started is delivery_unknown, and sends NOTHING", async () => {
@@ -149,7 +149,7 @@ describe("GATE 1 — the lease, and what expiry does and does not permit", () =>
     const notify = await notifyOf();
     expect(await notify(fake.admin, { recipientId: "r1", ownerUserId: OWNER, appId: "app" }))
       .toEqual({ ok: false, reason: "delivery_unknown" });
-    expect(sendProactiveMessage).not.toHaveBeenCalled();
+    expect(sendProactiveCard).not.toHaveBeenCalled();
     expect(getBotFrameworkToken).not.toHaveBeenCalled();
     expect(r.notifiedAt).toBeNull();
   });
@@ -206,7 +206,7 @@ describe("GATE 2 — two announcements, one person, no conversation yet", () => 
     expect(winner).toHaveLength(1);
     expect(loser[0]).toEqual({ ok: false, reason: "conversation_in_progress" });
     // Exactly one message: the loser sent nothing at all.
-    expect(sendProactiveMessage).toHaveBeenCalledTimes(1);
+    expect(sendProactiveCard).toHaveBeenCalledTimes(1);
     // ...and it freed its own delivery lease, so the retry below is not blocked by it.
     expect(rows.find((r) => r.notifiedAt === null)!.claimToken).toBeNull();
   });
@@ -229,7 +229,7 @@ describe("GATE 2 — two announcements, one person, no conversation yet", () => 
 
     // The end state the product needs: two announcement messages, ONE Teams thread, ONE row.
     expect(createOneOnOneConversation).toHaveBeenCalledTimes(1);
-    expect(sendProactiveMessage).toHaveBeenCalledTimes(2);
+    expect(sendProactiveCard).toHaveBeenCalledTimes(2);
     expect(fake.convRefs.size).toBe(1);
     expect(rows.every((r) => r.notifiedAt !== null)).toBe(true);
     expect(fake.creationClaims.size).toBe(0);
@@ -247,6 +247,6 @@ describe("GATE 2 — two announcements, one person, no conversation yet", () => 
       notify(fake.admin, { recipientId: "rB", ownerUserId: OWNER, appId: "app" }),
     ]);
     expect(createOneOnOneConversation).not.toHaveBeenCalled();
-    expect(sendProactiveMessage).toHaveBeenCalledTimes(2);
+    expect(sendProactiveCard).toHaveBeenCalledTimes(2);
   });
 });

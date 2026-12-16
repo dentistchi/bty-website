@@ -5,6 +5,7 @@ import { TeamsPracticeRecoveryOperations } from "./TeamsPracticeRecoveryOperatio
 import { TeamsQuickTour } from "@/components/teams/TeamsQuickTour";
 import { teamsTourSteps, tourTabIndex } from "@/components/teams/teamsTourSteps";
 import { BTY_SHELL_DESTINATION_EVENT, shellSearchFor } from "@/domain/teams/btyDestination";
+import { parseAnnouncementFromSearch, type AnnouncementFocusRequest } from "@/domain/teams/announcementTarget";
 import { isTeamsTabPath } from "@/domain/teams/tabRuntime";
 import AppTabBar, { type AppTabKey } from "@/components/app-shell/AppTabBar";
 import { LangSwitch } from "@/components/LangSwitch";
@@ -1481,10 +1482,13 @@ export default function BtyDailyAppShell({
    * normal case rather than the exception.
    *
    * Deliberately the same `refreshKey` shape the Me tab already uses: one bump on reselect, no
-   * interval, no visibility listener, no realtime channel. A tab press is a real intent signal and
+   * interval or realtime channel. Host replies also refresh on a coalesced return to the app.
+   * A tab press is a real intent signal and
    * costs one request; polling would cost many and answer the same question.
    */
   const [todayRefreshKey, setTodayRefreshKey] = useState(0);
+  const [announcementFocus, setAnnouncementFocus] = useState<AnnouncementFocusRequest | null>(null);
+  const announcementOccurrence = useRef(0);
   // TODAY REMAINING REMINDER: the BTY iPhone app only — never the Teams runtime (inert in a browser).
   useTodayRemainingReminder(locale, runtime === "web");
   // The app-shell scroll owner is the <main> below (flex-1 overflow-y-auto), NOT window — a Me-tab
@@ -1775,6 +1779,7 @@ export default function BtyDailyAppShell({
       // in one pure helper; a malformed/foreign link parses to null (falls through, never a dead-end).
       const hostLink = parseHostDeepLink(search);
       const draftLink = parseDraftDeepLink(search);
+      const announcementLink = parseAnnouncementFromSearch(search);
       if (
         !requestedTab &&
         !validReview &&
@@ -1787,11 +1792,21 @@ export default function BtyDailyAppShell({
         !validFieldAction &&
         !hostLink &&
         !draftLink &&
-        !validAssignment
+        !validAssignment &&
+        !announcementLink
       )
         return;
       closeTour();
-      if (validFieldAction) {
+      if (announcementLink) {
+        // Exact Track entry from a notification. A UUID selects only from the owned app projection.
+        setTab("today");
+        setSavedOpen(false);
+        setFieldActionAssignmentId(null);
+        setFieldActionContractId(null);
+        setActionReviewId(null);
+        setAnnouncementFocus({ ...announcementLink, occurrence: ++announcementOccurrence.current });
+        setTodayRefreshKey((key) => key + 1);
+      } else if (validFieldAction) {
         // Field Actions Focused Surface V1: open the focused Field Actions surface under Practice,
         // scrolled to this specific action (never generic Today).
         setTab("practice");
@@ -1868,6 +1883,8 @@ export default function BtyDailyAppShell({
           return;
         }
         params.delete("tab");
+        params.delete("announcement");
+        params.delete("announcementRole");
         params.delete("review");
         params.delete("view");
         params.delete("entry");
@@ -2275,6 +2292,7 @@ export default function BtyDailyAppShell({
                 <TodayHome
                   locale={locale}
                   refreshKey={todayRefreshKey}
+                  announcementFocus={announcementFocus}
                   onOpenSaved={() => setSavedOpen(true)}
                   nativeReminder={runtime === "web"}
                   onNavigate={(dest) => setTab(dest)}

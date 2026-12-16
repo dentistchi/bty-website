@@ -1,8 +1,9 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { after } from "next/server";
 import { getBotFrameworkToken } from "./botToken.server";
-import { sendProactiveMessage } from "./proactiveConversation.server";
+import { sendProactiveMessage, sendProactiveCard } from "./proactiveConversation.server";
 import { resolveTeamsConversation } from "./resolveTeamsConversation.server";
+import { buildTrackReceiptCard } from "@/domain/teams/trackNotificationCard";
 
 const RECEIPT_COPY = {
   save: {
@@ -38,6 +39,11 @@ type ActionReceipt = {
   serviceUrl: string;
   action: keyof typeof RECEIPT_COPY;
   locale: "en" | "ko";
+  /** Only committed Track context is supplied by the verified invoke handler. */
+  announcementId?: string;
+  hostFraming?: string;
+  sourceUrl?: string | null;
+  trackingMode?: "acknowledgment" | "response";
 };
 
 /** A newly committed action can send a private receipt to its verified Teams caller.
@@ -70,12 +76,24 @@ export function scheduleActionReceipt(admin: SupabaseClient, receipt: ActionRece
           console.warn("[teams-action-receipt] stored Connector route rejected", { action: receipt.action });
           return;
         }
-        await sendProactiveMessage({
+        const destination = {
           token: token.token,
           serviceUrl: conversation.serviceUrl,
           conversationId: conversation.conversationId,
-          text: RECEIPT_COPY[receipt.action][receipt.locale],
-        });
+        };
+        if (receipt.action === "track" && receipt.announcementId && receipt.hostFraming) {
+          await sendProactiveCard({
+            ...destination,
+            card: buildTrackReceiptCard({
+              announcementId: receipt.announcementId,
+              hostFraming: receipt.hostFraming,
+              sourceUrl: receipt.sourceUrl,
+              locale: receipt.locale,
+            }),
+          });
+        } else {
+          await sendProactiveMessage({ ...destination, text: RECEIPT_COPY[receipt.action][receipt.locale] });
+        }
       } catch {
         console.error("[teams-action-receipt] delivery callback failed", { action: receipt.action });
       }
