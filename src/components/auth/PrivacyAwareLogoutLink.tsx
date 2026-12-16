@@ -1,5 +1,6 @@
 "use client";
 
+import { resetPushClientForLogout } from "@/lib/native/pushNotifications";
 import Link from "next/link";
 import type { CSSProperties, ReactNode } from "react";
 import { clearAllDeviceDrafts } from "@/lib/bty/foundry/device-draft-store";
@@ -7,11 +8,10 @@ import { clearAllDeviceDrafts } from "@/lib/bty/foundry/device-draft-store";
 /**
  * A Sign out link that also ends this device's unfinished learner drafts (Slice R4-R5C4A-R2).
  *
- * Two sign-out affordances reach `/bty/logout` as ordinary links, and that route is handled
- * entirely in middleware — it clears cookies and nothing else, so before this component the
- * device kept the previous learner's unfinished private text. The two JS sign-outs
- * (`signOutAccount`, `LogoutButton`) already purged; this gives the remaining two the same
- * boundary without touching the route they use.
+ * Two sign-out affordances reach `/bty/logout` as ordinary links. Middleware forwards them to
+ * the central server logout, which revokes the device binding before expiring the session.
+ * This component also clears private unfinished drafts and stops the local notification SDK;
+ * neither client cleanup replaces server authorization or changes ordinary link behaviour.
  *
  * IT IS STILL A LINK, AND THAT IS THE POINT.
  * ------------------------------------------
@@ -47,7 +47,8 @@ export default function PrivacyAwareLogoutLink({
       style={style}
       data-testid="privacy-aware-logout"
       onClick={() => {
-        // No preventDefault: purge, then let the browser do what it was always going to do.
+        // The server logout route revokes delivery; SDK cleanup does not intercept this link.
+        void resetPushClientForLogout();
         clearAllDeviceDrafts();
       }}
     >

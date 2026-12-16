@@ -141,9 +141,10 @@ describe("T5/T7/T8 — nothing else moved", () => {
     expect(strip(read("src/components/auth/LogoutButton.tsx"))).toContain("clearAllDeviceDrafts()");
   });
 
-  it("T7 — middleware, the logout API route and participant cookie logic are untouched", () => {
+  it("T7 — legacy logout reaches central revocation; learner draft and participant boundaries stay intact", () => {
     const mw = read("src/middleware.ts");
-    expect(mw).toContain('res.headers.set("Clear-Site-Data", \'"cookies"\');');
+    expect(mw).toContain('new URL("/api/auth/logout", req.url)');
+    expect(mw).toContain('logout.searchParams.set("locale", locale)');
     expect(strip(mw)).not.toMatch(/clearAllDeviceDrafts|bty\.fr\.draft/);
     const api = read("src/app/api/auth/logout/route.ts");
     expect(strip(api)).not.toMatch(/clearAllDeviceDrafts|bty\.fr\.draft/);

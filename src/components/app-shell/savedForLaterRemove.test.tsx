@@ -147,6 +147,8 @@ describe("Remove input and focus", () => {
     await user.tab();
     expect(document.activeElement).toBe(within(row).getByRole("button", { name: "Open in Teams" }));
     await user.tab();
+    expect(document.activeElement).toBe(within(row).getByRole("button", { name: "Remind me" }));
+    await user.tab();
     expect(document.activeElement).toBe(btn);
     expect(mutations).toEqual([]);
     await user.keyboard("{Enter}");

@@ -6,6 +6,7 @@ import { TeamsQuickTour } from "@/components/teams/TeamsQuickTour";
 import { teamsTourSteps, tourTabIndex } from "@/components/teams/teamsTourSteps";
 import { BTY_SHELL_DESTINATION_EVENT, shellSearchFor } from "@/domain/teams/btyDestination";
 import { parseAnnouncementFromSearch, type AnnouncementFocusRequest } from "@/domain/teams/announcementTarget";
+import { parseSavedCaptureFromSearch, type SavedCaptureFocus } from "@/domain/push/savedPushTarget";
 import { isTeamsTabPath } from "@/domain/teams/tabRuntime";
 import AppTabBar, { type AppTabKey } from "@/components/app-shell/AppTabBar";
 import { LangSwitch } from "@/components/LangSwitch";
@@ -1489,6 +1490,8 @@ export default function BtyDailyAppShell({
   const [todayRefreshKey, setTodayRefreshKey] = useState(0);
   const [announcementFocus, setAnnouncementFocus] = useState<AnnouncementFocusRequest | null>(null);
   const announcementOccurrence = useRef(0);
+  const [savedFocus, setSavedFocus] = useState<SavedCaptureFocus | null>(null);
+  const savedOccurrence = useRef(0);
   // TODAY REMAINING REMINDER: the BTY iPhone app only — never the Teams runtime (inert in a browser).
   useTodayRemainingReminder(locale, runtime === "web");
   // The app-shell scroll owner is the <main> below (flex-1 overflow-y-auto), NOT window — a Me-tab
@@ -1780,6 +1783,7 @@ export default function BtyDailyAppShell({
       const hostLink = parseHostDeepLink(search);
       const draftLink = parseDraftDeepLink(search);
       const announcementLink = parseAnnouncementFromSearch(search);
+      const savedLink = parseSavedCaptureFromSearch(search);
       if (
         !requestedTab &&
         !validReview &&
@@ -1793,11 +1797,20 @@ export default function BtyDailyAppShell({
         !hostLink &&
         !draftLink &&
         !validAssignment &&
-        !announcementLink
+        !announcementLink &&
+        !savedLink
       )
         return;
       closeTour();
-      if (announcementLink) {
+      if (savedLink) {
+        setTab("today");
+        setSavedOpen(true);
+        setFieldActionAssignmentId(null);
+        setFieldActionContractId(null);
+        setActionReviewId(null);
+        setAnnouncementFocus(null);
+        setSavedFocus({ ...savedLink, occurrence: ++savedOccurrence.current });
+      } else if (announcementLink) {
         // Exact Track entry from a notification. A UUID selects only from the owned app projection.
         setTab("today");
         setSavedOpen(false);
@@ -1885,6 +1898,7 @@ export default function BtyDailyAppShell({
         params.delete("tab");
         params.delete("announcement");
         params.delete("announcementRole");
+        params.delete("capture");
         params.delete("review");
         params.delete("view");
         params.delete("entry");
@@ -2261,7 +2275,8 @@ export default function BtyDailyAppShell({
           <>
             {savedOpen ? (
               // Saved for later — a separate Today lane, never an obligation. Back → Today.
-              <SavedForLater locale={locale} onBack={() => setSavedOpen(false)} />
+              <SavedForLater key={savedFocus ? `${savedFocus.captureId}:${savedFocus.occurrence}` : "saved"}
+                locale={locale} focusRequest={savedFocus} onBack={() => { setSavedOpen(false); setSavedFocus(null); }} />
             ) : fieldActionAssignmentId || fieldActionContractId ? (
               // Slice 3.1B-3N-5C.3: Today-owned Field Action producer (author / resubmit). Back → Today.
               <FieldActionForm
@@ -2293,7 +2308,7 @@ export default function BtyDailyAppShell({
                   locale={locale}
                   refreshKey={todayRefreshKey}
                   announcementFocus={announcementFocus}
-                  onOpenSaved={() => setSavedOpen(true)}
+                  onOpenSaved={() => { setSavedFocus(null); setSavedOpen(true); }}
                   nativeReminder={runtime === "web"}
                   onNavigate={(dest) => setTab(dest)}
                   onOpenItem={openTodayTarget}

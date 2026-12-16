@@ -14,6 +14,7 @@
  * architecture.
  */
 
+import { revokePushBeforeLogout } from "./pushNotifications";
 import { isNative } from "./isNative";
 import { clearNativeSession } from "./durableSession";
 import { clearAllDeviceDrafts } from "@/lib/bty/foundry/device-draft-store";
@@ -36,7 +37,7 @@ function socialLoginBridge(): SocialLoginBridge | null {
 }
 
 /** Privacy-safe teardown-failure labels — never a token, provider detail, or internal id. */
-export type TeardownFailure = "provider" | "native_session" | "server";
+export type TeardownFailure = "provider" | "native_session" | "server" | "push_subscription";
 
 export type AccountActionResult = { ok: boolean; failed: TeardownFailure[] };
 
@@ -54,6 +55,7 @@ function normalizeLocale(locale: string): "en" | "ko" {
  */
 export async function tearDownAccountSession(): Promise<TeardownFailure[]> {
   const failed: TeardownFailure[] = [];
+  try { await revokePushBeforeLogout(); } catch { return ["push_subscription"]; }
 
   if (isNative()) {
     try {
@@ -100,7 +102,7 @@ export async function switchAccount({
   returnTab?: AppTab;
 }): Promise<AccountActionResult> {
   const failed = await tearDownAccountSession();
-  if (failed.includes("server")) return { ok: false, failed };
+  if (failed.includes("server") || failed.includes("push_subscription")) return { ok: false, failed };
 
   const loc = normalizeLocale(locale);
   const next = `/${loc}/app?tab=${returnTab}`;
@@ -133,7 +135,7 @@ export async function signOutAccount({
   locale: string;
 }): Promise<AccountActionResult> {
   const failed = await tearDownAccountSession();
-  if (failed.includes("server")) return { ok: false, failed };
+  if (failed.includes("server") || failed.includes("push_subscription")) return { ok: false, failed };
 
   clearAllDeviceDrafts();
 

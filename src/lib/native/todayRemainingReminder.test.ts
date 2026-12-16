@@ -87,6 +87,24 @@ afterEach(() => {
 });
 
 describe("never outside the BTY iPhone app", () => {
+  it("the push-capable app retires only the old daily reminder without an automatic permission prompt", async () => {
+    const f = fakeBridge({ permission: "prompt" });
+    const plugins = (window as unknown as { Capacitor: { Plugins: Record<string, unknown> } }).Capacitor.Plugins;
+    plugins.PushNotifications = { register: vi.fn() };
+    plugins.BTYPushInfo = { getInfo: vi.fn() };
+    const legacy = { id: TODAY_REMAINING_REMINDER_ID, title: "old", body: "old", schedule: { at: at9() }, extra: {} };
+    f.pending.set(String(TODAY_REMAINING_REMINDER_ID), legacy);
+    f.pending.set("42", { ...legacy, id: 42 });
+    bindTodayRemainingReminder({ locale: "en", onResume: vi.fn() });
+    expect(await syncTodayRemainingReminder({ openCount: 3, locale: "en" })).toBe("cancelled");
+    expect(f.pending.has(String(TODAY_REMAINING_REMINDER_ID))).toBe(false);
+    expect(f.pending.has("42")).toBe(true);
+    expect(f.LocalNotifications.checkPermissions).not.toHaveBeenCalled();
+    expect(f.LocalNotifications.requestPermissions).not.toHaveBeenCalled();
+    expect(f.LocalNotifications.schedule).not.toHaveBeenCalled();
+    expect(f.App.addListener).not.toHaveBeenCalled();
+  });
+
   it("plain browser (no bridge): not_native, and nothing to call", async () => {
     expect(reminderBridge()).toBeNull();
     expect(await syncTodayRemainingReminder({ openCount: 3, locale: "en" })).toBe("not_native");

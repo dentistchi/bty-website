@@ -5,6 +5,8 @@ import type { TriageState } from "@/domain/action-capture/triage";
 import { groupByConversation } from "@/domain/action-capture/conversationGroup";
 import TodaySwipeAction from "@/components/app-shell/TodaySwipeAction";
 import { openSourceLink } from "@/lib/bty/teams/openSourceLink";
+import type { SavedCaptureFocus } from "@/domain/push/savedPushTarget";
+import SavedReminderControl from "./SavedReminderControl";
 
 /**
  * Saved Teams messages are a personal list. Grouping by conversation is visual only.
@@ -88,6 +90,8 @@ function CaptureCard({
   remove,
   swipeOpenId,
   setSwipeOpenId,
+  locale,
+  focusKey,
 }: {
   it: SavedCapture;
   t: (typeof COPY)[Locale];
@@ -96,8 +100,16 @@ function CaptureCard({
   remove: (id: string) => void;
   swipeOpenId: string | null;
   setSwipeOpenId: (id: string | null) => void;
+  locale: Locale;
+  focusKey?: string | null;
 }) {
   const [openFailed, setOpenFailed] = useState(false);
+  const card = useRef<HTMLLIElement | null>(null);
+  useEffect(() => {
+    if (!focusKey) return;
+    card.current?.focus({ preventScroll: true });
+    card.current?.scrollIntoView?.({ block: "center", behavior: "smooth" });
+  }, [focusKey]);
 
   const body = (
     <div className="flex flex-col gap-1 rounded-xl border border-white/[0.08] bg-white/[0.02] px-4 py-3">
@@ -157,6 +169,8 @@ function CaptureCard({
         </>
       ) : null}
 
+      <SavedReminderControl captureId={it.id} locale={locale} />
+
       {failedId === it.id ? (
         <p className="mt-1 text-[0.75rem] text-white/60" role="status" data-testid="saved-remove-error">
           {t.removeFailed}
@@ -166,7 +180,8 @@ function CaptureCard({
   );
 
   return (
-    <li data-testid="saved-item">
+    <li ref={card} tabIndex={-1} data-testid="saved-item" data-capture={it.id} data-focused={focusKey ? "1" : "0"}
+      className={focusKey ? "rounded-xl outline outline-1 outline-[#C9A66B]" : undefined}>
       <TodaySwipeAction
         action={{ label: t.remove, tone: "destructive", onCommit: () => remove(it.id) }}
         open={swipeOpenId === it.id}
@@ -200,7 +215,7 @@ function contextLine(t: (typeof COPY)[Locale], m: Record<string, unknown>): stri
   return sender ? `${t.teams} · ${sender}` : t.teams;
 }
 
-export default function SavedForLater({ locale, onBack }: { locale: string; onBack?: () => void }) {
+export default function SavedForLater({ locale, onBack, focusRequest }: { locale: string; onBack?: () => void; focusRequest?: SavedCaptureFocus | null }) {
   const loc: Locale = locale === "ko" ? "ko" : "en";
   const t = COPY[loc];
   const [state, setState] = useState<"loading" | "ready" | "error">("loading");
@@ -213,6 +228,8 @@ export default function SavedForLater({ locale, onBack }: { locale: string; onBa
   const [swipeOpenId, setSwipeOpenId] = useState<string | null>(null);
   /** Which conversations are open. Local only — a reading position is not worth persisting. */
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const appliedFocus = useRef<string | null>(null);
+  const focusKey = focusRequest ? `${focusRequest.captureId}:${focusRequest.occurrence}` : null;
   const toggle = useCallback((key: string) => {
     setExpanded((prev) => {
       const next = new Set(prev);
@@ -251,6 +268,14 @@ export default function SavedForLater({ locale, onBack }: { locale: string; onBa
       readGeneration.current++;
     };
   }, [load]);
+
+  useEffect(() => {
+    if (!focusRequest || !focusKey || state !== "ready" || appliedFocus.current === focusKey) return;
+    const group = groupByConversation(items).find(conversation => conversation.captures.some(item => item.id === focusRequest.captureId));
+    if (!group) return;
+    appliedFocus.current = focusKey;
+    if (group.count > 1) setExpanded(previous => new Set([...previous, group.key]));
+  }, [focusRequest, focusKey, items, state]);
 
   // Remove is optimistic; restore the same message if the request fails.
   const removeFromSaved = useCallback(
@@ -299,6 +324,10 @@ export default function SavedForLater({ locale, onBack }: { locale: string; onBa
       ) : null}
       <h2 className="text-sm font-medium text-white/75">{t.title}</h2>
 
+      {focusRequest && state === "ready" && !items.some(item => item.id === focusRequest.captureId) ? <p role="status" data-testid="saved-target-unavailable" className="text-sm text-white/65">
+        {loc === "ko" ? "이 계정에서 저장한 항목을 찾을 수 없습니다. 이미 치워졌을 수 있습니다." : "This saved item is unavailable for this account. It may have been removed."}
+      </p> : null}
+
       {state === "loading" ? (
         <p className="text-sm text-white/55" role="status" data-testid="saved-loading">{t.loading}</p>
       ) : state === "error" ? (
@@ -332,6 +361,8 @@ export default function SavedForLater({ locale, onBack }: { locale: string; onBa
                 remove={removeFromSaved}
                 swipeOpenId={swipeOpenId}
                 setSwipeOpenId={setSwipeOpenId}
+                locale={loc}
+                focusKey={conv.captures[0].id === focusRequest?.captureId ? focusKey : null}
               />
             ) : (
               <li key={conv.key} data-testid="saved-conversation" data-count={conv.count}>
@@ -370,6 +401,8 @@ export default function SavedForLater({ locale, onBack }: { locale: string; onBa
                         remove={removeFromSaved}
                         swipeOpenId={swipeOpenId}
                         setSwipeOpenId={setSwipeOpenId}
+                        locale={loc}
+                        focusKey={it.id === focusRequest?.captureId ? focusKey : null}
                       />
                     ))}
                   </ul>

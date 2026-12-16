@@ -196,6 +196,7 @@ describe("★ 8+9+10. nothing else moved", () => {
     // This later, separately tested Track change stores explicitly shared announcement
     // content. It does not rewrite saved links or the private capture envelope.
     const trackSnapshot = "20261215220000_bty_track_shared_content.sql";
-    expect(unpinnedMigrationSources(migrations.filter((f) => f.slice(0, 14) > "20260917000000" && f !== trackSnapshot))).toEqual([]);
+    const independentPush = "20261215230000_bty_independent_push.sql";
+    expect(unpinnedMigrationSources(migrations.filter((f) => f.slice(0, 14) > "20260917000000" && f !== trackSnapshot && f !== independentPush))).toEqual([]);
   });
 });

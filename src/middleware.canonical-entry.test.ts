@@ -163,3 +163,27 @@ describe("canonical entry — deep routes untouched", () => {
     expect(res.headers.get("location")).toBeNull();
   });
 });
+
+describe("push installation public boundaries and central logout", () => {
+  it.each(["/manifest.webmanifest", "/bty-push-sw.js", "/install", "/en/install", "/ko/install"])("only exposes installation asset/help %s without asking for an account", async path => {
+    const { middleware } = await import("./middleware");
+    const response = await middleware(new NextRequest(`https://arena.btydaily.com${path}`));
+    expect(response.headers.get("location")).toBeNull(); expect(response.status).toBe(200);
+    expect(getUserMock).not.toHaveBeenCalled();
+  });
+  it("does not widen adjacent authenticated app/install paths", async () => {
+    getUserMock.mockResolvedValue({ data: { user: null } });
+    const { middleware } = await import("./middleware");
+    for (const path of ["/en/app", "/en/install/private"]) {
+      const response = await middleware(new NextRequest(`https://arena.btydaily.com${path}`));
+      expect(new URL(response.headers.get("location")!).pathname).toBe("/en/bty/login");
+    }
+  });
+  it.each(["en", "ko"])("legacy %s logout reaches revocation before any cookie erasure or untrusted redirect", async locale => {
+    const { middleware } = await import("./middleware");
+    const response = await middleware(new NextRequest(`https://arena.btydaily.com/${locale}/bty/logout?next=https://evil.test`));
+    expect(response.status).toBe(303);
+    expect(response.headers.get("location")).toBe(`https://arena.btydaily.com/api/auth/logout?locale=${locale}`);
+    expect(response.headers.get("set-cookie")).toBeNull();
+  });
+});
