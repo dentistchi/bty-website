@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
-import { render, screen, act, cleanup, waitFor } from "@testing-library/react";
+import { render, screen, act, cleanup, waitFor, fireEvent } from "@testing-library/react";
 
 /**
  * SLICE 3.2L-R11.4E-R1 — the live failure the component tests missed.
@@ -11,8 +11,9 @@ import { render, screen, act, cleanup, waitFor } from "@testing-library/react";
  * and no component-level test could ever have seen it.
  */
 const push = vi.fn();
+let pathname = "/en/app";
 vi.mock("next/navigation", () => ({
-  usePathname: () => "/en/app",
+  usePathname: () => pathname,
   useRouter: () => ({ push, replace: vi.fn() }),
 }));
 let authed = { user: { id: "u1" }, loading: false };
@@ -20,18 +21,27 @@ vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => authed }));
 
 import { Comeback } from "./Comeback";
 import { COMEBACK_STORAGE_KEY } from "@/lib/utils";
+import { getMessages } from "@/lib/i18n";
+import { BTY_SHELL_DESTINATION_EVENT } from "@/domain/teams/btyDestination";
 
 const FOUR_DAYS_AGO = () => String(Date.now() - 4 * 24 * 60 * 60 * 1000);
 const DRAFT = "093b0361-7cc8-4688-9f93-396d60582501";
 
-function visit(search: string) {
-  window.history.replaceState(null, "", `/en/app${search}`);
+function visit(search: string, path = "/en/app") {
+  pathname = path;
+  window.history.replaceState(null, "", `${path}${search}`);
   window.localStorage.setItem(COMEBACK_STORAGE_KEY, FOUR_DAYS_AGO());
   render(<Comeback />);
 }
 
-beforeEach(() => { push.mockClear(); window.localStorage.clear(); authed = { user: { id: "u1" }, loading: false }; });
-afterEach(cleanup);
+beforeEach(() => {
+  push.mockClear();
+  pathname = "/en/app";
+  window.localStorage.clear();
+  authed = { user: { id: "u1" }, loading: false };
+  vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("Unexpected request")));
+});
+afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe("[3.2L-R11.4E-R1] an explicit link outranks the resume prompt", () => {
   it("A: the draft review deep link is NOT interrupted, even after 4 days away", async () => {
@@ -106,5 +116,116 @@ describe("[3.2L-R11.4E-R1] an explicit link outranks the resume prompt", () => {
     await act(async () => { await new Promise((r) => setTimeout(r, 400)); });
     expect(push).not.toHaveBeenCalled();
     expect(window.location.pathname + window.location.search).toBe(`/en/app?tab=foundry&draft=${DRAFT}&view=review`);
+  });
+});
+
+describe("returning to the current BTY Today", () => {
+  it.each(["en", "ko"] as const)("%s: a restored session resumes Today, never the old Day 1", async (locale) => {
+    // Reproduce the reported Day 1 route if the old train-progress lookup is used.
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true, json: async () => ({ todayUnlockedDay: 1 }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const dispatch = vi.spyOn(window, "dispatchEvent");
+    visit("", `/${locale}/app`);
+    const button = await screen.findByRole("button", {
+      name: getMessages(locale).uxPhase1Stub.comebackResumeJourneyCta,
+    });
+    expect(push).not.toHaveBeenCalled();
+    fireEvent.click(button);
+    await waitFor(() => expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: BTY_SHELL_DESTINATION_EVENT })));
+    expect(window.location.pathname + window.location.search).toBe(`/${locale}/app?tab=today`);
+    expect(push).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("opens Today even when the legacy training endpoint would fail", async () => {
+    const dispatch = vi.spyOn(window, "dispatchEvent");
+    visit("");
+    fireEvent.click(await screen.findByRole("button", {
+      name: getMessages("en").uxPhase1Stub.comebackResumeJourneyCta,
+    }));
+    await waitFor(() => expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: BTY_SHELL_DESTINATION_EVENT })));
+    expect(window.location.pathname + window.location.search).toBe("/en/app?tab=today");
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("preserves the existing opt-in return event without reading train progress", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true });
+    vi.stubGlobal("fetch", fetchMock);
+    const dispatch = vi.spyOn(window, "dispatchEvent");
+    window.localStorage.setItem("bty_auth_token", "synthetic-return-event-token");
+    visit("");
+    expect(fetchMock).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole("button", {
+      name: getMessages("en").uxPhase1Stub.comebackResumeJourneyCta,
+    }));
+    await waitFor(() => expect(dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: BTY_SHELL_DESTINATION_EVENT })));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledWith("/api/journey/bounce-back", expect.objectContaining({ method: "POST" }));
+  });
+
+  it("dismissing the prompt neither navigates nor records a return event", async () => {
+    window.localStorage.setItem("bty_auth_token", "synthetic-return-event-token");
+    visit("");
+    fireEvent.click(await screen.findByRole("button", { name: "Not now" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(push).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("labels the actual destination in both languages", () => {
+    expect(getMessages("en").uxPhase1Stub.comebackResumeJourneyCta).toBe("Open Today");
+    expect(getMessages("ko").uxPhase1Stub.comebackResumeJourneyCta).toBe("오늘 열기");
+  });
+
+  it.each([
+    "?assignment=11111111-1111-4111-8111-111111111111",
+    "?view=my-learning",
+    "?view=my-learning&entry=11111111-1111-4111-8111-111111111111",
+    "?view=reflections",
+    "?tab=center&entry=11111111-1111-4111-8111-111111111111",
+    `?next=${encodeURIComponent("/ko/app?view=reflections")}`,
+  ])("does not cover the requested destination: %s", async (search) => {
+    visit(search);
+    await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(push).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("an unsupported view does not suppress an ordinary return prompt", async () => {
+    visit("?view=unrecognized-view");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeTruthy());
+  });
+
+  it("signals an already mounted Learn tab only after writing Today, preserving history state", async () => {
+    visit("?tab=learn");
+    window.history.replaceState({ btyTestState: "preserved" }, "", window.location.href);
+    const received: string[] = [];
+    const receive = () => { received.push(window.location.pathname + window.location.search); };
+    window.addEventListener(BTY_SHELL_DESTINATION_EVENT, receive);
+    try {
+      fireEvent.click(await screen.findByRole("button", { name: "Open Today" }));
+      await waitFor(() => expect(received).toEqual(["/en/app?tab=today"]));
+      expect(window.history.state).toEqual({ btyTestState: "preserved" });
+      expect(push).not.toHaveBeenCalled();
+      expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener(BTY_SHELL_DESTINATION_EVENT, receive);
+    }
+  });
+
+  it.each(["en", "ko"] as const)("%s: returning from a separate legacy page mounts the current app", async (locale) => {
+    const dispatch = vi.spyOn(window, "dispatchEvent");
+    visit("", `/${locale}/train/day/1`);
+    fireEvent.click(await screen.findByRole("button", {
+      name: getMessages(locale).uxPhase1Stub.comebackResumeJourneyCta,
+    }));
+    await waitFor(() => expect(push).toHaveBeenCalledWith(`/${locale}/app?tab=today`));
+    expect(push).toHaveBeenCalledTimes(1);
+    expect(dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: BTY_SHELL_DESTINATION_EVENT }));
+    expect(fetch).not.toHaveBeenCalled();
   });
 });

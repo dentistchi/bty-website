@@ -3599,8 +3599,8 @@ const ko: Messages = {
     growthMyRankSeeLeaderboard: "전체 리더보드",
     comebackTitle: "다시 만나서 반가워요",
     comebackBody:
-      "잠시 쉬어간 것으로 보여요. 부담 없이, 지금 이어가던 회복 루프를 계속할 수 있어요.",
-    comebackResumeJourneyCta: "훈련 이어가기",
+      "오늘 화면에서 필요한 일과 학습을 확인하세요.",
+    comebackResumeJourneyCta: "오늘 열기",
     comebackNotNowCta: "나중에",
     growthNavDojoTitle: "Dojo",
     growthNavDojoLine: "지금 상태를 가늠하는 50문항",
@@ -5531,8 +5531,8 @@ const en: Messages = {
     growthMyRankSeeLeaderboard: "Full leaderboard",
     comebackTitle: "Welcome back",
     comebackBody:
-      "It looks like you stepped away for a few days. Whenever you’re ready, you can continue your recovery path—no pressure.",
-    comebackResumeJourneyCta: "Resume Training",
+      "Open Today to see your tasks and learning.",
+    comebackResumeJourneyCta: "Open Today",
     comebackNotNowCta: "Not now",
     growthNavDojoTitle: "Dojo",
     growthNavDojoLine: "50-question snapshot of where you are",
