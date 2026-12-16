@@ -5,7 +5,7 @@ import { TeamsPracticeRecoveryOperations } from "./TeamsPracticeRecoveryOperatio
 import { TeamsQuickTour } from "@/components/teams/TeamsQuickTour";
 import { teamsTourSteps, tourTabIndex } from "@/components/teams/teamsTourSteps";
 import { BTY_SHELL_DESTINATION_EVENT, shellSearchFor } from "@/domain/teams/btyDestination";
-import { parseAnnouncementFromSearch, type AnnouncementFocusRequest } from "@/domain/teams/announcementTarget";
+import { parseAnnouncementFromSearch, type AnnouncementFocusRequest, type AnnouncementTarget } from "@/domain/teams/announcementTarget";
 import { parseSavedCaptureFromSearch, type SavedCaptureFocus } from "@/domain/push/savedPushTarget";
 import { isTeamsTabPath } from "@/domain/teams/tabRuntime";
 import AppTabBar, { type AppTabKey } from "@/components/app-shell/AppTabBar";
@@ -1328,7 +1328,7 @@ export function TodaySurface({
  * morning default (copy.title) so hydration matches; the real local-time band resolves after mount
  * from the device clock (no API, no timezone service, no storage). No sub-line, no door framing.
  */
-export function TodayGreeting({ copy, ssrDefault }: { copy: TodayCopy; ssrDefault: string }) {
+export function TodayGreeting({ copy, ssrDefault, title }: { copy: TodayCopy; ssrDefault: string; title?: string }) {
   const [greeting, setGreeting] = useState(ssrDefault);
   // TODAY PERSONAL GREETING: the band resolves immediately from the device clock (unchanged), and
   // the addressee arrives from the owner-scoped route a moment later. Until it does — and forever,
@@ -1348,8 +1348,9 @@ export function TodayGreeting({ copy, ssrDefault }: { copy: TodayCopy; ssrDefaul
     setGreeting(composeGreeting(copy, new Date().getHours(), address));
   }, [copy, address]);
   return (
-    <header data-today-greeting data-bty-app-header="" className="btyRise mb-6" style={{ animationDelay: "40ms" }}>
-      <h1 data-bty-main-heading="" className="text-[1.75rem] font-semibold leading-tight tracking-tight text-white">{greeting}</h1>
+    <header data-today-greeting data-bty-app-header="" className="btyRise mb-4" style={{ animationDelay: "40ms" }}>
+      <h1 data-bty-main-heading="" className="text-3xl font-bold leading-tight tracking-tight text-white">{title ?? greeting}</h1>
+      {title ? <p className="mt-1 text-sm text-white/65">{greeting}</p> : null}
     </header>
   );
 }
@@ -1551,6 +1552,7 @@ export default function BtyDailyAppShell({
   }, [closeTour, trainingRequest]);
 
   const openAppTab = useCallback((key: AppTabKey, scrollToTop = true) => {
+    setAnnouncementFocus(null);
     if (key === "me") {
       setMeView("home");
       setWeeklyRefreshKey((k) => k + 1);
@@ -1685,6 +1687,26 @@ export default function BtyDailyAppShell({
   const [savedOpen, setSavedOpen] = useState(false);
   const [fieldActionAssignmentId, setFieldActionAssignmentId] = useState<string | null>(null);
   const [fieldActionContractId, setFieldActionContractId] = useState<string | null>(null);
+  const openAnnouncement = useCallback((target: AnnouncementTarget) => {
+    closeTour();
+    setTab("today");
+    setSavedOpen(false);
+    setSavedFocus(null);
+    setFieldActionAssignmentId(null);
+    setFieldActionContractId(null);
+    setActionReviewId(null);
+    setAnnouncementFocus({ ...target, occurrence: ++announcementOccurrence.current });
+    setTodayRefreshKey((key) => key + 1);
+  }, [closeTour]);
+
+  const closeAnnouncement = useCallback(() => {
+    setAnnouncementFocus(null);
+    setTodayRefreshKey((key) => key + 1);
+  }, []);
+
+  useEffect(() => {
+    if (announcementFocus) mainScrollRef.current?.scrollTo?.({ top: 0 });
+  }, [announcementFocus]);
   // Field Actions Focused Surface V1: `?tab=practice&fieldAction=<contractId>` opens the focused
   // Field Actions surface under Practice, scrolled to that action. Cleared once consumed.
   const [practiceFieldActionId, setPracticeFieldActionId] = useState<string | null>(null);
@@ -1802,23 +1824,17 @@ export default function BtyDailyAppShell({
       )
         return;
       closeTour();
+      if (!announcementLink) setAnnouncementFocus(null);
       if (savedLink) {
         setTab("today");
         setSavedOpen(true);
         setFieldActionAssignmentId(null);
         setFieldActionContractId(null);
         setActionReviewId(null);
-        setAnnouncementFocus(null);
         setSavedFocus({ ...savedLink, occurrence: ++savedOccurrence.current });
       } else if (announcementLink) {
-        // Exact Track entry from a notification. A UUID selects only from the owned app projection.
-        setTab("today");
-        setSavedOpen(false);
-        setFieldActionAssignmentId(null);
-        setFieldActionContractId(null);
-        setActionReviewId(null);
-        setAnnouncementFocus({ ...announcementLink, occurrence: ++announcementOccurrence.current });
-        setTodayRefreshKey((key) => key + 1);
+        // The same focused view handles a Today card, Teams link and native notification.
+        openAnnouncement(announcementLink);
       } else if (validFieldAction) {
         // Field Actions Focused Surface V1: open the focused Field Actions surface under Practice,
         // scrolled to this specific action (never generic Today).
@@ -1925,7 +1941,7 @@ export default function BtyDailyAppShell({
     applyDeepLink();
     window.addEventListener(BTY_SHELL_DESTINATION_EVENT, applyDeepLink);
     return () => window.removeEventListener(BTY_SHELL_DESTINATION_EVENT, applyDeepLink);
-  }, [closeTour]);
+  }, [closeTour, openAnnouncement]);
   const t = COPY[locale];
 
   // Today Simplification (Slice 3.1B-3J.1): the retired relationship/commitment surface took its
@@ -2270,7 +2286,7 @@ export default function BtyDailyAppShell({
         className="relative z-10"
       />
 
-      <main ref={mainScrollRef} className="relative z-10 flex-1 overflow-y-auto px-5 pb-4 pt-8" aria-label={t.appAria} onClickCapture={tourStep ? handleTourClick : undefined}>
+      <main ref={mainScrollRef} className={`relative z-10 flex-1 overflow-y-auto px-5 pb-4 pt-8${tab === "today" ? " mx-auto w-full max-w-2xl" : ""}`} aria-label={t.appAria} onClickCapture={tourStep ? handleTourClick : undefined}>
         {tab === "today" && (
           <>
             {savedOpen ? (
@@ -2297,17 +2313,13 @@ export default function BtyDailyAppShell({
               />
             ) : (
               <>
-                {/* TODAY SIMPLIFICATION V1: greeting OPENS the screen, then the calm Today hierarchy —
-                    Better Than Yesterday header · measured yesterday summary · exactly ONE primary next
-                    action (deterministic domain selector) · a compact "needs your attention" summary ·
-                    and "Show everything", under which the FULL, unchanged detailed projections render
-                    (Action Hygiene, Leadership Attention, Field Action plans, Action Reviews, reminders,
-                    AI brief). No detailed list renders in the first viewport by default. */}
-                <TodayGreeting copy={t.today} ssrDefault={t.today.title} />
+                {!announcementFocus ? <TodayGreeting copy={t.today} ssrDefault={t.today.title} title={locale === "ko" ? "오늘" : "Today"} /> : null}
                 <TodayHome
                   locale={locale}
                   refreshKey={todayRefreshKey}
                   announcementFocus={announcementFocus}
+                  onOpenAnnouncement={(announcementId) => openAnnouncement({ announcementId, role: "recipient" })}
+                  onCloseAnnouncement={closeAnnouncement}
                   onOpenSaved={() => { setSavedFocus(null); setSavedOpen(true); }}
                   nativeReminder={runtime === "web"}
                   onNavigate={(dest) => setTab(dest)}
@@ -2614,7 +2626,7 @@ export default function BtyDailyAppShell({
             onChapter={openTourChapter}
           />
         )}
-        <AppTabBar active={tab} onSelect={handleTabSelect} locale={locale} />
+        {tab !== "today" || !announcementFocus ? <AppTabBar active={tab} onSelect={handleTabSelect} locale={locale} /> : null}
       </div>
     </div>
   );

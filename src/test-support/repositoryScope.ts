@@ -55,6 +55,14 @@ const POST_SNAPSHOT_MIGRATIONS: SourceEntry[] = [
     file: "20261117000617_foundry_account_scoped_programs.sql",
     sha256: "9f404e8106a00a5ef81e41fd38987dd68c4a65c6bc36794cc3f11fa55b1b8b97",
   },
+  {
+    file: "20261215220000_bty_track_shared_content.sql",
+    sha256: "2b842a2932a5db571076d8cbb61d7d428f38640241a8c867006fe09dc8638f38",
+  },
+  {
+    file: "20261215230000_bty_independent_push.sql",
+    sha256: "5f6599ee32b76b721aca3d6ffd864dfcca87afa27a9944a1c6803df1b9316fa1",
+  },
 ];
 
 /** Observed source registration only: this does not approve SQL semantics or apply a migration. */

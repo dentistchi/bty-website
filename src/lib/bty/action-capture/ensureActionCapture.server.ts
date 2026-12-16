@@ -53,6 +53,11 @@ export type ActionCapture = {
   triagedAt: string | null;
 };
 
+export type SavedOverview = {
+  count: number;
+  nextReminderAt: string | null;
+};
+
 export type EnsureActionCaptureResult =
   | { ok: true; capture: ActionCapture; created: boolean; newlySaved: boolean }
   | { ok: false; code: "unsupported_provider" | "missing_identifier" | "not_owner" | "insert_failed" | "load_failed" | "update_failed" };
@@ -207,23 +212,16 @@ export async function ensureActionCapture(
 
 }
 
-/**
- * The caller's ACTIVE Saved-for-later list: `status='captured'` only, newest first.
- *
- * `promoted` and `dismissed` are deliberately excluded — a promoted capture lives on as an Action
- * Contract and a dismissed one was let go; neither is still "saved for later". Throws on a query
- * error so the route can return a non-200 (the UI must tell error apart from empty).
- */
-export async function listMyActionCaptures(
+/** The list, its count and its reminder share exactly the same active Saved membership. */
+function selectActiveSavedCaptures<Columns extends string>(
   admin: SupabaseClient,
   userId: string,
-): Promise<ActionCapture[]> {
-  const uid = (userId ?? "").trim();
-  if (!uid) return [];
-  const { data, error } = await admin
-    .from("bty_action_captures")
-    .select(CAPTURE_COLS)
-    .eq("user_id", uid)
+  columns: Columns,
+  options?: { count: "exact"; head: true },
+) {
+  return admin.from("bty_action_captures")
+    .select(columns, options)
+    .eq("user_id", userId)
     .eq("status", "captured")
     // ★ EXPLICIT SAVES ONLY. A capture that exists solely as an announcement's source evidence was
     // never put here by anybody, and showing it made "Track with BTY" quietly mean "and save it".
@@ -234,10 +232,53 @@ export async function listMyActionCaptures(
       says they have since let it go. Collapsing them into one column would have made a cleared item
       indistinguishable from one nobody ever saved.
     */
-    .is("saved_removed_at", null)
+    .is("saved_removed_at", null);
+}
+
+/**
+ * The caller's active Saved list, newest first before lane grouping.
+ * A query failure is distinct from an empty list.
+ */
+export async function listMyActionCaptures(
+  admin: SupabaseClient,
+  userId: string,
+): Promise<ActionCapture[]> {
+  const uid = (userId ?? "").trim();
+  if (!uid) return [];
+  const { data, error } = await selectActiveSavedCaptures(admin, uid, CAPTURE_COLS)
     .order("captured_at", { ascending: false });
   if (error) throw new Error(`listMyActionCaptures: ${error.message}`);
   return ((data ?? []) as Row[]).map(project).sort(compareForSavedLane);
+}
+
+/** A lightweight owner-scoped count and the next scheduled Saved reminder. */
+export async function readMySavedOverview(
+  admin: SupabaseClient,
+  userId: string,
+  pushConfigured: boolean,
+): Promise<SavedOverview> {
+  const uid = (userId ?? "").trim();
+  if (!uid) throw new Error("readMySavedOverview: missing owner");
+
+  const { count, error } = await selectActiveSavedCaptures(admin, uid, "id", { count: "exact", head: true });
+  if (error || count === null) throw new Error("readMySavedOverview: count unavailable");
+  if (!pushConfigured || count === 0) return { count, nextReminderAt: null };
+
+  const { data: preferences, error: preferencesError } = await admin.from("bty_push_preferences")
+    .select("enabled, saved")
+    .eq("user_id", uid)
+    .maybeSingle<{ enabled: boolean; saved: boolean }>();
+  if (preferencesError) throw new Error("readMySavedOverview: preferences unavailable");
+  if (preferences?.enabled !== true || preferences.saved !== true) return { count, nextReminderAt: null };
+
+  const { data: reminder, error: reminderError } = await selectActiveSavedCaptures(admin, uid, "saved_reminder_at")
+    .gt("saved_reminder_at", new Date().toISOString())
+    .order("saved_reminder_at", { ascending: true })
+    .limit(1)
+    .maybeSingle<{ saved_reminder_at: string }>();
+  if (reminderError) throw new Error("readMySavedOverview: reminder unavailable");
+  const at = reminder?.saved_reminder_at;
+  return { count, nextReminderAt: typeof at === "string" && Date.parse(at) > Date.now() ? at : null };
 }
 
 /**

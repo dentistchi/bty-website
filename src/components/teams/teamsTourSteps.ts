@@ -54,9 +54,9 @@ export const teamsTourSteps: readonly TeamsTourStep[] = [
     ko: ["나머지 할 일 보기", "더 보기를 누르면 추가로 확인할 일이 펼쳐져요. 나중에도 오늘에서 각 항목을 열 수 있어요.", "더 보기"],
   },
   {
-    id: "today-incoming", chapter: "today", scope: today, whenVisible: true, anchors: [id("announcement-item")],
-    en: ["Respond to a Track", "This card shows what a teammate asked you to review. Any available response options are on the card.", "Continue"],
-    ko: ["받은 Track에 답하기", "팀원이 확인을 요청한 내용이에요. 답변할 수 있으면 이 카드에 선택지가 표시돼요.", "계속"],
+    id: "today-incoming", chapter: "today", scope: today, whenVisible: true, anchors: [id("announcement-request"), id("announcement-item")],
+    en: ["Respond to a Track", "Open the request to read what your teammate shared. You can confirm or reply there.", "Continue"],
+    ko: ["받은 Track에 답하기", "요청을 열면 팀원이 공유한 내용을 읽고 확인하거나 답변할 수 있어요.", "계속"],
   },
   {
     id: "today-question", chapter: "today", scope: today, whenVisible: true,
@@ -71,8 +71,8 @@ export const teamsTourSteps: readonly TeamsTourStep[] = [
     ko: ["질문을 적는 곳", "보낸 사람에게 확인이 필요한 내용을 묻는 입력란이에요. 둘러보기 중에는 비워 둬도 돼요.", "계속"],
   },
   {
-    id: "today-outgoing", chapter: "today", scope: today, whenVisible: true, anchors: [id("tracking-item")],
-    inspect: id("tracking-toggle"),
+    id: "today-outgoing", chapter: "today", scope: today, whenVisible: true, anchors: [`${id("tracking-sent")} > summary`, id("tracking-item")],
+    inspect: `${id("tracking-sent")} > summary`,
     en: ["Follow up on a Track you sent", "See who responded and who may need a follow-up. If a response list is available, you can expand it here.", "Continue"],
     ko: ["보낸 Track 확인", "누가 답했고 누구에게 후속 확인이 필요한지 볼 수 있어요. 응답 목록이 있으면 여기서 펼쳐보세요.", "계속"],
   },

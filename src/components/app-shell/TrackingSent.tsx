@@ -338,13 +338,18 @@ function Bucket({
   );
 }
 
-export default function TrackingSent({ locale, refreshKey, focusRequest }: {
-  locale: string; refreshKey?: number; focusRequest?: AnnouncementFocusRequest | null;
+export default function TrackingSent({ locale, refreshKey, focusRequest, compact = false, onBack }: {
+  locale: string;
+  refreshKey?: number;
+  focusRequest?: AnnouncementFocusRequest | null;
+  compact?: boolean;
+  onBack?: () => void;
 }) {
   const t = COPY[locale === "ko" ? "ko" : "en"];
   const loc: Locale = locale === "ko" ? "ko" : "en";
   const [items, setItems] = useState<HostItem[] | null>(null);
   const targetId = focusRequest?.announcementId;
+  const focused = Boolean(targetId && onBack);
   const focusKey = focusRequest ? `${targetId}:${focusRequest.occurrence}` : null;
   const cards = useRef(new Map<string, HTMLElement>());
   const appliedFocus = useRef<string | null>(null);
@@ -542,8 +547,8 @@ export default function TrackingSent({ locale, refreshKey, focusRequest }: {
     appliedFocus.current = focusKey;
     setOpenId(targetId);
     card.focus({ preventScroll: true });
-    card.scrollIntoView?.({ block: "center", behavior: "smooth" });
-  }, [focusKey, items, state, targetId]);
+    if (!focused) card.scrollIntoView?.({ block: "center", behavior: "smooth" });
+  }, [focusKey, items, state, targetId, focused]);
 
   useEffect(() => {
     // One reread on a real return to BTY, with paired focus/visibility events coalesced.
@@ -561,9 +566,21 @@ export default function TrackingSent({ locale, refreshKey, focusRequest }: {
     };
   }, [load]);
 
+  const back = focused ? (
+    <button
+      type="button"
+      onClick={onBack}
+      aria-label={loc === "ko" ? "Today로 돌아가기" : "Back to Today"}
+      className="flex min-h-11 items-center gap-2 self-start px-1 text-sm text-white/80 hover:text-white"
+    >
+      <span aria-hidden>‹</span> Today
+    </button>
+  ) : null;
+
   if (state === "error") {
     return (
       <section className="flex flex-col gap-2" data-testid="tracking-sent-error">
+        {back}
         <h2 className="text-xs font-medium uppercase tracking-[0.14em] text-white/55">{t.title}</h2>
         <p className="text-[0.8rem] text-white/60">{t.error}</p>
         <button
@@ -578,10 +595,18 @@ export default function TrackingSent({ locale, refreshKey, focusRequest }: {
   }
 
   // Nothing tracked is not a state worth a card — the lane simply is not there.
-  if (state === "loading" || !items || (items.length === 0 && !targetId)) return null;
+  if (state === "loading" || !items) {
+    return focused ? (
+      <section className="flex flex-col gap-2" data-testid="tracking-sent-loading">
+        {back}
+        <p role="status" className="text-sm text-white/65">{loc === "ko" ? "요청을 불러오는 중…" : "Loading request…"}</p>
+      </section>
+    ) : null;
+  }
+  if (items.length === 0 && !targetId) return null;
 
-  return (
-    <section className="flex flex-col gap-3" data-testid="tracking-sent">
+  const list = (
+    <>
       <div className="flex items-center justify-between gap-3">
         <h2 className="text-xs font-medium uppercase tracking-[0.14em] text-white/55">{t.title}</h2>
         <button type="button" className="min-h-11 text-xs text-white/65" onClick={() => void load()}>{loc === "ko" ? "응답 새로고침" : "Refresh responses"}</button>
@@ -589,13 +614,13 @@ export default function TrackingSent({ locale, refreshKey, focusRequest }: {
       {targetId && !items.some(it => it.id === targetId) ? <p role="status" data-testid="tracking-unavailable">
         {loc === "ko" ? "이 Track을 열 수 없습니다. 계정과 요청을 확인해 주세요." : "This Track isn't available for this account."}
       </p> : null}
-      {items.map((it) => {
+      {(focused ? items.filter(it => it.id === targetId) : items).map((it) => {
         const f = it.funnel;
         const r = it.responders;
         // Only BOUND people can be named; an unactivated recipient is a count, never a row.
         const namedCount =
           r.acknowledged.length + r.question.length + r.needHelp.length + r.noResponse.length;
-        const expanded = openId === it.id;
+        const expanded = openId === it.id && (!focused || !it.trackingMode);
         /*
           ★ ONE CANONICAL ANSWER, AND A BLOCKED RUN STILL OPENS.
 
@@ -654,9 +679,15 @@ export default function TrackingSent({ locale, refreshKey, focusRequest }: {
             className="flex flex-col gap-3 rounded-2xl border border-white/[0.08] bg-white/[0.03] px-4 py-4"
           >
             {/* The Host's own words first: it is what they wrote and what they will recognise. */}
-            <p className="text-[0.95rem] leading-6 text-white/85" data-testid="tracking-framing">
-              {it.hostFraming}
-            </p>
+            {focused ? (
+              <h1 className="whitespace-pre-wrap break-words text-2xl font-semibold leading-tight text-white" data-testid="tracking-framing">
+                {it.hostFraming}
+              </h1>
+            ) : (
+              <p className="text-[0.95rem] leading-6 text-white/85" data-testid="tracking-framing">
+                {it.hostFraming}
+              </p>
+            )}
 
             {it.sharedSourceText ? <section aria-label={loc === "ko" ? "선택한 원본 메시지" : "Selected original message"}>
               <h4 className="text-xs text-white/60">{loc === "ko" ? "선택한 원본 메시지" : "Selected original message"}</h4>
@@ -804,6 +835,47 @@ export default function TrackingSent({ locale, refreshKey, focusRequest }: {
           </TodaySwipeAction>
         );
       })}
+    </>
+  );
+
+  if (compact && !targetId) {
+    const waiting = items.filter(it => {
+      if (it.status !== "active") return false;
+      if (it.trackingMode) return (it.tracking?.remaining ?? 0) > 0;
+      return funnelIsComplete(it.funnel) && it.funnel.noResponse + it.funnel.notYetActivated > 0;
+    });
+    const count = waiting.length || items.length;
+    const oneWaiting = waiting.length === 1 ? waiting[0] : null;
+    const tracking = oneWaiting?.tracking;
+    const confirmed = oneWaiting?.trackingMode === "acknowledgment";
+    const progress = tracking ? (
+      loc === "ko"
+        ? `${tracking.targeted}명 중 ${tracking.targeted - tracking.remaining}명 ${confirmed ? "확인" : "답변"}`
+        : `${tracking.targeted - tracking.remaining} of ${tracking.targeted} ${confirmed ? "confirmed" : "replied"}`
+    ) : null;
+    const countLabel = loc === "ko" ? `${count}건` : `${count} ${count === 1 ? "request" : "requests"}`;
+    return (
+      <details className="group/sent border-b border-white/10" data-testid="tracking-sent">
+        <summary className="flex min-h-16 cursor-pointer list-none items-center justify-between gap-3 py-3 text-left [&::-webkit-details-marker]:hidden">
+          <span className="flex min-w-0 flex-col gap-1">
+            <span className="text-base font-semibold text-white/90">
+              {waiting.length > 0
+                ? (loc === "ko" ? "답변 기다리는 요청" : "Waiting for replies")
+                : (loc === "ko" ? "보낸 요청" : "Sent requests")}
+            </span>
+            <span className="text-sm text-white/65">{progress ? `${countLabel} · ${progress}` : countLabel}</span>
+          </span>
+          <span aria-hidden className="shrink-0 text-xl text-white/65 group-open/sent:rotate-90">›</span>
+        </summary>
+        <div className="flex flex-col gap-3 pb-3">{list}</div>
+      </details>
+    );
+  }
+
+  return (
+    <section className="flex flex-col gap-3" data-testid="tracking-sent">
+      {back}
+      {list}
     </section>
   );
 }
