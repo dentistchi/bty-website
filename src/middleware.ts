@@ -16,6 +16,7 @@ import { isPostLoginOnboardingWizardEnabled } from "@/lib/bty/arena/postLoginEli
 import { requireApprovedMembership } from "@/lib/bty/arena/requireApprovedMembership";
 import { sanitizeNextForRedirect } from "@/lib/auth/sanitize-next-for-redirect";
 import { consentSatisfied } from "@/domain/legal/consent-document";
+import { REVIEW_DEMO_HEADER, REVIEW_DEMO_PATH } from "@/domain/review-demo/entry";
 
 const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -113,10 +114,13 @@ function isPublicPath(pathname: string) {
 export async function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
   const cookieSecure = authCookieSecureForRequest(req);
+  const requestHeaders = new Headers(req.headers);
+  const hadReviewMarker = requestHeaders.has(REVIEW_DEMO_HEADER);
+  requestHeaders.delete(REVIEW_DEMO_HEADER);
 
   // Installation assets/help are public; this exact list grants no application or API access.
   if (["/manifest.webmanifest", "/bty-push-sw.js", "/install", "/en/install", "/ko/install"].includes(pathname)) {
-    return NextResponse.next();
+    return NextResponse.next(hadReviewMarker ? { request: { headers: requestHeaders } } : undefined);
   }
 
   // Canonical root → app-shell journey (Slice 3.1B-3E.3). arena.btydaily.com is the Arena
@@ -130,7 +134,14 @@ export async function middleware(req: NextRequest) {
   }
 
   const locale = getLocale(pathname);
-  const requestHeaders = new Headers(req.headers);
+  if (pathname === REVIEW_DEMO_PATH) {
+    const demoLocale = req.nextUrl.searchParams.get("lang");
+    requestHeaders.set("x-locale", demoLocale === "ko" || demoLocale === "en" ? demoLocale : resolveEntryLocale(req));
+    requestHeaders.set(REVIEW_DEMO_HEADER, "1");
+    const demo = NextResponse.next({ request: { headers: requestHeaders } });
+    demo.headers.set("Content-Security-Policy", "connect-src 'none'; form-action 'none'; frame-src 'none'; frame-ancestors 'none'");
+    return demo;
+  }
   requestHeaders.set("x-locale", locale ?? "ko");
 
   // Canonical bare-locale entry: `/{locale}` (+ trailing slash) must enter the app shell, not
@@ -516,6 +527,7 @@ export async function middleware(req: NextRequest) {
 export const config = {
   matcher: [
     "/",
+    "/review-demo",
     "/en",
     "/en/:path*",
     "/ko",
@@ -525,5 +537,7 @@ export const config = {
     "/bty-arena/:path*",
     "/train/:path*",
     "/admin/:path*",
+    // Remove a client-supplied marker on routes outside the ordinary matcher as well.
+    { source: "/:path*", has: [{ type: "header", key: "x-bty-review-demo" }] },
   ],
 };

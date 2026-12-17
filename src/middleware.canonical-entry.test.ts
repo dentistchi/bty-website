@@ -113,6 +113,40 @@ describe("canonical entry — UNAUTHENTICATED (enters login with next=/app)", ()
     const res = await middleware(new NextRequest("http://localhost/en/app"));
     expect(res.headers.get("location")).toBe("http://localhost/en/bty/login?next=%2Fen%2Fapp");
   });
+
+  it("serves the exact review demo route without resolving a user session", async () => {
+    const { config, middleware } = await import("./middleware");
+    expect(config.matcher).toContain("/review-demo");
+    const response = await middleware(new NextRequest("http://localhost/review-demo?lang=en"));
+    expect(response.headers.get("location")).toBeNull();
+    expect(response.headers.get("x-middleware-request-x-bty-review-demo")).toBe("1");
+    expect(response.headers.get("x-middleware-request-x-locale")).toBe("en");
+    expect(response.headers.get("content-security-policy")).toContain("connect-src 'none'");
+    expect(response.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
+    expect(getUserMock).not.toHaveBeenCalled();
+  });
+
+  it("keeps the regular app protected with a caller-supplied demo header", async () => {
+    const { middleware } = await import("./middleware");
+    const response = await middleware(new NextRequest("http://localhost/en/app", {
+      headers: { "x-bty-review-demo": "1" },
+    }));
+    expect(response.headers.get("location")).toBe("http://localhost/en/bty/login?next=%2Fen%2Fapp");
+    expect(response.headers.get("x-middleware-request-x-bty-review-demo")).toBeNull();
+  });
+
+  it.each(["/start", "/en/install"])("strips the untrusted demo marker on %s", async (pathname) => {
+    const { config, middleware } = await import("./middleware");
+    expect(config.matcher).toContainEqual({
+      source: "/:path*",
+      has: [{ type: "header", key: "x-bty-review-demo" }],
+    });
+    const response = await middleware(new NextRequest(`http://localhost${pathname}`, {
+      headers: { "x-bty-review-demo": "1" },
+    }));
+    expect(response.headers.get("x-middleware-request-x-bty-review-demo")).toBeNull();
+    expect(response.headers.get("x-middleware-override-headers")).not.toContain("x-bty-review-demo");
+  });
 });
 
 describe("canonical entry — AUTHENTICATED (enters the app shell)", () => {

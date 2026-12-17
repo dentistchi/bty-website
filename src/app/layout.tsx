@@ -4,6 +4,7 @@ import localFont from "next/font/local";
 import { AuthProvider } from "@/contexts/AuthContext";
 import PushController from "@/components/push/PushController";
 import { SetLocale } from "@/components/SetLocale";
+import { REVIEW_DEMO_HEADER } from "@/domain/review-demo/entry";
 import "./globals.css";
 
 // FONT_VENDOR_A: self-hosted latin-subset Noto Serif KR (was the Google font loader).
@@ -44,15 +45,19 @@ export const viewport: Viewport = {
 export default async function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
-  const locale = (await headers()).get("x-locale") ?? "ko";
+  const requestHeaders = await headers();
+  const locale = requestHeaders.get("x-locale") ?? "ko";
+  const showDemo = requestHeaders.get(REVIEW_DEMO_HEADER) === "1";
   return (
     <html lang={locale}>
       <body className={`font-sans antialiased min-h-screen ${notoSerifKr.variable}`}>
-        <AuthProvider>
-          <PushController />
-          <SetLocale />
-          {children}
-        </AuthProvider>
+        {showDemo ? children : (
+          <AuthProvider>
+            <PushController />
+            <SetLocale />
+            {children}
+          </AuthProvider>
+        )}
       </body>
     </html>
   );
