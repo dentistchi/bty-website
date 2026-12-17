@@ -186,6 +186,9 @@ describe("returning to the current BTY Today", () => {
     "?view=my-learning&entry=11111111-1111-4111-8111-111111111111",
     "?view=reflections",
     "?tab=center&entry=11111111-1111-4111-8111-111111111111",
+    `?announcement=${DRAFT}&announcementRole=recipient`,
+    `?tab=today&view=saved&capture=${DRAFT}`,
+    `?notification=${DRAFT}`,
     `?next=${encodeURIComponent("/ko/app?view=reflections")}`,
   ])("does not cover the requested destination: %s", async (search) => {
     visit(search);
@@ -198,6 +201,24 @@ describe("returning to the current BTY Today", () => {
   it("an unsupported view does not suppress an ordinary return prompt", async () => {
     visit("?view=unrecognized-view");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeTruthy());
+  });
+
+  it("dismisses a visible return prompt when an explicit request arrives", async () => {
+    visit("");
+    await screen.findByRole("dialog");
+    const consume = () => window.history.replaceState(null, "", "/en/app");
+    window.addEventListener(BTY_SHELL_DESTINATION_EVENT, consume);
+    try {
+      await act(async () => {
+        window.history.replaceState(null, "", `/en/app?announcement=${DRAFT}&announcementRole=recipient`);
+        window.dispatchEvent(new Event(BTY_SHELL_DESTINATION_EVENT));
+      });
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(window.location.search).toBe("");
+      expect(push).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener(BTY_SHELL_DESTINATION_EVENT, consume);
+    }
   });
 
   it("signals an already mounted Learn tab only after writing Today, preserving history state", async () => {

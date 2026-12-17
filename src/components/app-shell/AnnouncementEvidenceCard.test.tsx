@@ -10,6 +10,60 @@ afterEach(()=> {cleanup();vi.unstubAllGlobals();});
 const evidence:TrackingEvidence={trackingMode:"acknowledgment",openedAt:null,acknowledgedAt:null,responseSubmittedAt:null};
 const item={...evidence,announcementId:"fixture",hostFraming:"Notice",sourceUrl:"https://teams.microsoft.com/l/message/fixture"};
 describe("announcement V1 screens",()=> {
+ it("opens the exact detail from a Today card and waits for explicit acknowledgment", async () => {
+  const fetch = vi.fn(async (_url: string, _init: RequestInit) => Response.json({ ok: true }));
+  vi.stubGlobal("fetch", fetch);
+  const onOpen = vi.fn();
+  const onBack = vi.fn();
+  const onChanged = vi.fn(async () => {});
+  const props = { item: { ...item, sharedSourceText: "Friday checklist" }, locale: "en" as const,
+    featured: true, onOpen, onBack, onChanged };
+
+  const { rerender } = render(<AnnouncementEvidenceCard {...props} />);
+  expect(screen.queryByText("Friday checklist")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "View request" }));
+  expect(onOpen).toHaveBeenCalledTimes(1);
+  expect(fetch).not.toHaveBeenCalled();
+
+  rerender(<AnnouncementEvidenceCard {...props} focusKey="fixture:1" />);
+  expect(screen.getByText("Friday checklist")).toBeTruthy();
+  expect(document.activeElement?.getAttribute("data-announcement")).toBe("fixture");
+  await waitFor(() => expect((screen.getByRole("button", { name: "I acknowledge" }) as HTMLButtonElement).disabled).toBe(false));
+  expect(fetch.mock.calls.map(([, init]) => JSON.parse(String(init.body)))).toEqual([{ action: "open" }]);
+  fireEvent.click(screen.getByRole("button", { name: "I acknowledge" }));
+  await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(2));
+  expect(fetch.mock.calls.map(([url, init]) => [url, JSON.parse(String(init.body))])).toEqual([
+    ["/api/bty/announcements/fixture/evidence", { action: "open" }],
+    ["/api/bty/announcements/fixture/evidence", { action: "acknowledge" }],
+  ]);
+  fireEvent.click(screen.getByRole("button", { name: "Back to Today" }));
+  expect(onBack).toHaveBeenCalledTimes(1);
+ });
+
+ it("keeps a focused reply draft visible after a failed write", async () => {
+  const fetch = vi.fn(async (_url: string, init: RequestInit) => {
+   const { action } = JSON.parse(String(init.body));
+   return Response.json({ ok: action === "open" }, { status: action === "open" ? 200 : 503 });
+  });
+  vi.stubGlobal("fetch", fetch);
+  const refresh = vi.fn(async () => {});
+  render(<AnnouncementEvidenceCard item={{ ...item, trackingMode: "response" }} locale="en"
+   onChanged={refresh} focusKey="fixture:1" onBack={() => {}} />);
+
+  const answer = screen.getByRole("textbox", { name: "Your response" }) as HTMLTextAreaElement;
+  fireEvent.change(answer, { target: { value: "The Friday checklist is ready" } });
+  const send = screen.getByRole("button", { name: "Submit response" }) as HTMLButtonElement;
+  await waitFor(() => expect(send.disabled).toBe(false));
+  fireEvent.click(send);
+  await screen.findByRole("alert");
+  expect(answer.value).toBe("The Friday checklist is ready");
+  expect(screen.queryByText("Response submitted")).toBeNull();
+  expect(refresh).toHaveBeenCalledTimes(1);
+  expect(fetch.mock.calls.map(([, init]) => JSON.parse(String(init.body)))).toEqual([
+   { action: "open" }, { action: "respond", text: "The Friday checklist is ready" },
+  ]);
+ });
+
  it.each(["en","ko"] as const)("%s: opening is separate from acknowledging, with a real Teams source link",async locale=> {
   const t=TRACKING_COPY[locale];const fetch=vi.fn(async(_url: unknown, _init?: RequestInit)=>new Response('{"ok":true}'));vi.stubGlobal("fetch",fetch);
   const changed=vi.fn(async()=>{});

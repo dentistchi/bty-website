@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { copyCookiesAndDebug, requireUser, unauthenticated } from "@/lib/supabase/route-client";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
-import { listMyActionCaptures } from "@/lib/bty/action-capture/ensureActionCapture.server";
+import { listMyActionCaptures, readMySavedOverview } from "@/lib/bty/action-capture/ensureActionCapture.server";
+import { getPushConfiguration } from "@/lib/bty/push/pushConfig.server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -58,8 +59,14 @@ export async function GET(req: NextRequest) {
 
   let out: NextResponse;
   try {
-    const items = await listMyActionCaptures(admin, user.id);
-    out = NextResponse.json({ ok: true, items });
+    if (req.nextUrl.searchParams.get("summary") === "1") {
+      const push = getPushConfiguration();
+      const overview = await readMySavedOverview(admin, user.id, push.nativeConfigured || push.webConfigured);
+      out = NextResponse.json({ ok: true, ...overview });
+    } else {
+      const items = await listMyActionCaptures(admin, user.id);
+      out = NextResponse.json({ ok: true, items });
+    }
     out.headers.set("Cache-Control", "private, no-store");
   } catch {
     out = NextResponse.json({ ok: false, error: "SERVER_ERROR" }, { status: 500 });

@@ -85,6 +85,8 @@ describe("saved reminder controls", () => {
   });
 
   it("rejects past custom choices before sending and cancels explicitly through null", async () => {
+    // datetime-local supplies a wall time. Freeze noon in the same local timezone.
+    vi.setSystemTime(new Date("2026-12-15T12:00:00"));
     await open();
     fireEvent.change(screen.getByLabelText("Choose date and time"), { target: { value: "2026-12-15T10:00" } });
     fireEvent.click(screen.getByRole("button", { name: "Save reminder" }));

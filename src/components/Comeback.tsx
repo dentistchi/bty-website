@@ -13,6 +13,8 @@ import { useAuth } from "@/contexts/AuthContext";
 import { getMessages } from "@/lib/i18n";
 import type { Locale } from "@/lib/i18n";
 import { BTY_SHELL_DESTINATION_EVENT } from "@/domain/teams/btyDestination";
+import { parseAnnouncementFromSearch } from "@/domain/teams/announcementTarget";
+import { parseSavedCaptureFromSearch } from "@/domain/push/savedPushTarget";
 
 async function recordBounceBack() {
   const token = getStoredToken();
@@ -67,6 +69,8 @@ const DEFERRED_TARGET_PARAMS = ["return", "next"] as const;
 function hasExplicitTarget(search: string, depth = 0): boolean {
   try {
     const sp = new URLSearchParams(search);
+    if (parseAnnouncementFromSearch(search) || parseSavedCaptureFromSearch(search)) return true;
+    if (/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(sp.get("notification") ?? "")) return true;
     if (EXPLICIT_TARGET_PARAMS.some((k) => (sp.get(k) ?? "").trim().length > 0)) return true;
     if (["my-learning", "reflections"].includes(sp.get("view") ?? "")) return true;
     if (depth > 0) return false;
@@ -95,7 +99,7 @@ export function Comeback() {
    * followed a link to a particular place, so the prompt stands down for that visit only.
    * Read in a lazy initializer so it beats the shell's param cleanup, which is an effect.
    */
-  const [arrivedWithTarget] = useState(() =>
+  const [arrivedWithTarget, setArrivedWithTarget] = useState(() =>
     typeof window === "undefined" ? false : hasExplicitTarget(window.location.search),
   );
   const router = useRouter();
@@ -108,6 +112,17 @@ export function Comeback() {
 
   useEffect(() => {
     setMounted(true);
+  }, []);
+
+  useEffect(() => {
+    const followDestination = () => {
+      if (!hasExplicitTarget(window.location.search)) return;
+      setArrivedWithTarget(true);
+      setShow(false);
+    };
+    // The mounted shell consumes its query synchronously in a regular listener.
+    window.addEventListener(BTY_SHELL_DESTINATION_EVENT, followDestination, true);
+    return () => window.removeEventListener(BTY_SHELL_DESTINATION_EVENT, followDestination, true);
   }, []);
 
   useEffect(() => {

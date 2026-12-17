@@ -19,24 +19,9 @@ import { parseHostDeepLink, type HostFocusSection } from "@/components/app-shell
 import { applyStateTone, applyTimingChip } from "@/components/app-shell/applyWindowCopy";
 
 /**
- * Today — simplified hierarchy (App Shell + Today Simplification V1, Phases 3–4 + empty-state patch).
- *
- * The first viewport shows a CALM summary only:
- *   A. Better Than Yesterday header
- *   B. Yesterday summary   (measured self-return only — never fabricated progress)
- *   C. One primary next action   (deterministic domain selector; ALWAYS exactly one CTA)
- *   D. Needs your attention   (collapsed learner + Host counts, when non-zero)
- *   F. Show everything   (reveals the full, unchanged detailed projections)
- *
- * Empty-state contract: Today must ALWAYS render exactly one actionable primary CTA. When no due
- * work exists the selector falls back deterministically — continue an in-progress program → start an
- * available Arena practice → find a program in Learn — never a decorative message without a CTA.
- * Fallback signals are measured (in-progress program %, available-practice count); nothing fabricated.
- * Fallback CTAs navigate IN-SHELL via {@link onNavigate} (Practice/Learn tab), no route reload.
- *
- * This component computes only PROJECTION/priority (the selector is a pure domain function); it
- * introduces no new engine, no new ranking, and no new server data. Fail-soft throughout: if the
- * fallback reads fail, the always-valid "find a program" CTA still renders.
+ * Today prioritizes requests the person can act on, then learning and follow-up work.
+ * Sent requests and the saved inventory have their own entries. The app shell opens
+ * a single request detail when a card, Teams link, or notification selects it.
  */
 
 type Locale = "en" | "ko";
@@ -69,24 +54,16 @@ type HostAttention = {
 type HostActionReview = { actionContractId: string };
 
 const COPY: Record<Locale, {
-  eyebrow: string;
   yesterday: string;
   yesterdayReturned: string;
   yesterdayQuiet: string;
-  nextStep: string;
   attention: string;
-  corrections: (n: number) => string;
   reviews: (n: number) => string;
-  followups: (n: number) => string;
   leadershipSub: string;
   hostTags: Record<FollowUpCategory, string>;
-  showEverything: string;
   showLess: string;
-  todayHeader: string;
   showMore: string;
-  /** A destination, not an obligation — no count, no urgency. */
   savedForLater: string;
-  savedForLaterSub: string;
   todayEmpty: string;
   teamFollowUps: string;
   catEyebrow: Record<PrimaryActionCandidate["category"], string>;
@@ -108,23 +85,16 @@ const COPY: Record<Locale, {
     trainingStillOpen: "Training is open. Open it to close the session before removing it.",
     removeTrainingConfirm: "Remove this finished training and its reminders from your Today and history? Learning records will remain.",
     removeTrainingFailed: "Couldn’t remove this training. It may still be open. Please try again.",
-    eyebrow: "BETTER THAN YESTERDAY",
     yesterday: "Yesterday",
     yesterdayReturned: "You showed up yesterday.",
     yesterdayQuiet: "Yesterday was quiet. Begin with one small step today.",
-    nextStep: "Your next step",
     attention: "Your team needs you",
-    corrections: (n) => `${n} action${n === 1 ? "" : "s"} need${n === 1 ? "s" : ""} your correction`,
     reviews: (n) => `${n} action plan${n === 1 ? "" : "s"} awaiting your review`,
-    followups: (n) => `${n} follow-up${n === 1 ? "" : "s"} due`,
     leadershipSub: "People who may need your attention today",
     hostTags: { FOLLOW_UP_OVERDUE: "Follow-up overdue", FOLLOW_UP_NEEDED: "Needs follow-up" },
-    showEverything: "Show everything",
     showLess: "Show less",
-    todayHeader: "Today",
     showMore: "Show more",
     savedForLater: "Saved for later",
-    savedForLaterSub: "Things you chose not to lose.",
     todayEmpty: "You're all caught up for today.",
     teamFollowUps: "Your team has follow-ups below.",
     catEyebrow: {
@@ -151,23 +121,16 @@ const COPY: Record<Locale, {
     trainingStillOpen: "진행 중인 교육입니다. 교육을 열어 종료한 뒤 목록에서 제거할 수 있습니다.",
     removeTrainingConfirm: "완료된 이 교육과 관련 알림을 내 Today와 지난 교육 목록에서 숨길까요? 학습 기록은 그대로 남습니다.",
     removeTrainingFailed: "교육을 숨기지 못했습니다. 아직 진행 중일 수 있습니다. 다시 시도해 주세요.",
-    eyebrow: "어제보다 나은 나",
     yesterday: "어제",
     yesterdayReturned: "어제 당신은 이 자리에 왔습니다.",
     yesterdayQuiet: "어제는 조용했습니다. 오늘 작은 한 걸음으로 시작하세요.",
-    nextStep: "오늘의 다음 걸음",
     attention: "당신의 손길이 필요합니다",
-    corrections: (n) => `${n}개의 행동에 수정이 필요합니다`,
     reviews: (n) => `${n}개의 행동 계획이 검토를 기다리고 있습니다`,
-    followups: (n) => `${n}개의 후속 확인이 예정되어 있습니다`,
     leadershipSub: "오늘 관심을 기울여야 할 사람",
     hostTags: { FOLLOW_UP_OVERDUE: "후속 확인 지연", FOLLOW_UP_NEEDED: "후속 확인 필요" },
-    showEverything: "모두 보기",
     showLess: "접기",
-    todayHeader: "오늘",
     showMore: "더 보기",
     savedForLater: "나중에 보기",
-    savedForLaterSub: "잃어버리고 싶지 않아 담아둔 것들.",
     todayEmpty: "오늘 할 일을 모두 마쳤습니다.",
     teamFollowUps: "아래에 확인할 팀 후속 항목이 있습니다.",
     catEyebrow: {
@@ -199,6 +162,8 @@ export default function TodayHome({
   locale,
   refreshKey,
   announcementFocus,
+  onOpenAnnouncement,
+  onCloseAnnouncement,
   onNavigate,
   onOpenItem,
   onOpenLeadershipFollowUp,
@@ -213,6 +178,8 @@ export default function TodayHome({
    */
   refreshKey?: number;
   announcementFocus?: AnnouncementFocusRequest | null;
+  onOpenAnnouncement?: (announcementId: string) => void;
+  onCloseAnnouncement?: () => void;
   /** In-shell tab navigation for the deterministic fallback CTAs (no route reload). */
   onNavigate?: (tab: "learn" | "practice") => void;
   /**
@@ -234,10 +201,8 @@ export default function TodayHome({
   /**
    * SAVED FOR LATER (Slice R1B-C2-R1) — opens the shell-owned focused capture lane.
    *
-   * Today renders only the ENTRY; the shell owns the destination, matching the two focused views
-   * this tab already has. TodayHome deliberately fetches NOTHING for it: the capture list is read
-   * by the focused view itself, so Today's own data semantics are untouched and no capture can
-   * reach a reminder, an actionStatus item, or any Today count.
+   * Today reads only a private inventory summary. The message list is loaded by the focused view.
+   * The saved count is separate from anything the person owes or has agreed to do.
    */
   onOpenSaved?: () => void;
   /**
@@ -248,6 +213,48 @@ export default function TodayHome({
 }) {
   const loc: Locale = locale === "ko" ? "ko" : "en";
   const t = COPY[loc];
+  const focusedAnnouncement = onCloseAnnouncement ? announcementFocus : null;
+  const showSavedEntry = Boolean(onOpenSaved);
+  const [savedSummary, setSavedSummary] = useState<{ count: number; nextReminderAt: string | null } | null>(null);
+
+  useEffect(() => {
+    if (!showSavedEntry || focusedAnnouncement) return;
+    let request: AbortController | undefined;
+    let lastRead = 0;
+    const readSummary = async () => {
+      request?.abort();
+      const controller = new AbortController();
+      request = controller;
+      lastRead = Date.now();
+      try {
+        const response = await fetch("/api/bty/action-capture/mine?summary=1", {
+          credentials: "include", cache: "no-store", signal: controller.signal,
+        });
+        const data = response.ok ? await response.json() as { ok?: boolean; count?: unknown; nextReminderAt?: unknown } : null;
+        if (controller.signal.aborted) return;
+        if (data?.ok !== true || typeof data.count !== "number" || !Number.isSafeInteger(data.count) || data.count < 0) {
+          setSavedSummary(null);
+          return;
+        }
+        const nextReminderAt = typeof data.nextReminderAt === "string" && Date.parse(data.nextReminderAt) > Date.now()
+          ? data.nextReminderAt : null;
+        setSavedSummary({ count: data.count, nextReminderAt });
+      } catch {
+        if (!controller.signal.aborted) setSavedSummary(null);
+      }
+    };
+    const resume = () => {
+      if (document.visibilityState !== "hidden" && Date.now() - lastRead >= 1500) void readSummary();
+    };
+    void readSummary();
+    window.addEventListener("focus", resume);
+    document.addEventListener("visibilitychange", resume);
+    return () => {
+      request?.abort();
+      window.removeEventListener("focus", resume);
+      document.removeEventListener("visibilitychange", resume);
+    };
+  }, [showSavedEntry, focusedAnnouncement, refreshKey]);
   /*
     UNKNOWN IS NOT EMPTY (Slice R4-R5A).
 
@@ -298,6 +305,7 @@ export default function TodayHome({
   };
 
   useEffect(() => {
+    if (focusedAnnouncement) return;
     let cancelled = false;
     void (async () => {
       // fail-soft: null (not known) leaves `reminders` null, never an asserted empty Today
@@ -364,7 +372,7 @@ export default function TodayHome({
     return () => {
       cancelled = true;
     };
-  }, [loc, refreshKey, reloadKey]);
+  }, [loc, refreshKey, reloadKey, focusedAnnouncement]);
 
   const primary: PrimaryActionResult = useMemo(
     () =>
@@ -406,12 +414,12 @@ export default function TodayHome({
   const briefResolved = reminders !== null;
   const openCount = openWork.openCount;
   useEffect(() => {
-    if (!nativeReminder || announcementItems === null) return;
+    if (!nativeReminder || focusedAnnouncement || announcementItems === null) return;
     // Known pending announcements can schedule even when learner consent hides the brief.
     // An unknown brief cannot justify cancelling other pending work.
     if (!briefResolved && openCount === 0) return;
     void syncTodayRemainingReminder({ openCount, locale: loc });
-  }, [nativeReminder, briefResolved, openCount, loc, announcementItems]);
+  }, [nativeReminder, briefResolved, openCount, loc, announcementItems, focusedAnnouncement]);
   const followUpVisible = showAllHost ? followUpItems : followUpItems.slice(0, HOST_PREVIEW);
 
   /*
@@ -442,28 +450,24 @@ export default function TodayHome({
         ? { body: t.practiceBody, cta: t.practiceCta, target: "practice" as const }
         : { body: t.findBody, cta: t.findCta, target: "learn" as const };
 
-  const primaryCardCls =
-    "flex flex-col gap-1 rounded-2xl border border-[#C9A66B]/35 bg-[#C9A66B]/[0.06] px-4 py-3";
+  if (focusedAnnouncement) {
+    const key = `${focusedAnnouncement.announcementId}:${focusedAnnouncement.occurrence}`;
+    return focusedAnnouncement.role === "recipient"
+      ? <NeedsYourResponse key={key} locale={loc} focusRequest={focusedAnnouncement} onBack={onCloseAnnouncement} />
+      : <TrackingSent key={key} locale={loc} focusRequest={focusedAnnouncement} onBack={onCloseAnnouncement} />;
+  }
+
+  const nextReminder = savedSummary?.nextReminderAt
+    ? new Intl.DateTimeFormat(loc === "ko" ? "ko-KR" : "en-US", {
+      month: "short", day: "numeric", hour: "numeric", minute: "2-digit",
+    }).format(new Date(savedSummary.nextReminderAt))
+    : null;
 
   return (
     <div className="flex flex-col gap-4" data-testid="today-home">
-      {/* A — Better Than Yesterday header */}
-      <span className="text-[0.7rem] font-semibold uppercase tracking-[0.18em] text-[#C9A66B]/80" data-testid="today-header">
-        {t.eyebrow}
-      </span>
-
-      {/* B — YESTERDAY: one truthful sentence (canonical counts) + optional compact line.
-          Rendered only once one of the two yesterday reads has answered (R4-R5A) — the LABEL goes
-          with the sentence, because a heading over nothing reads as a surface that failed. */}
-      {yesterdayKnown ? (
-        <div className="flex flex-col gap-0.5" data-testid="today-yesterday">
-          <span className="text-[0.68rem] font-semibold uppercase tracking-[0.16em] text-white/55">{t.yesterday}</span>
-          <p className="text-sm leading-6 text-white/80" data-testid="today-yesterday-sentence">{yesterdaySummary.sentence}</p>
-          {yesterdaySummary.compact ? (
-            <span className="text-[0.72rem] text-white/55" data-testid="today-yesterday-compact">{yesterdaySummary.compact}</span>
-          ) : null}
-        </div>
-      ) : null}
+      <NeedsYourResponse locale={loc} refreshKey={refreshKey}
+        focusRequest={announcementFocus?.role === "recipient" ? announcementFocus : null}
+        onOpenItems={setAnnouncementItems} onOpenRequest={onOpenAnnouncement} />
 
       {/* TODAY: one canonical action list (top-3, Show more/less). No "Show everything".
           Held whole until the brief resolves (R4-R5A): the empty card is a CLAIM ("you're all
@@ -471,7 +475,9 @@ export default function TodayHome({
           no placeholder — the greeting already owns the first paint, and this fills in beneath it. */}
       {remindersResolved ? (
       <div className="flex flex-col gap-2" data-testid="today-list">
-        <span className="text-[0.68rem] font-semibold uppercase tracking-[0.16em] text-white/55">{t.todayHeader}</span>
+        {todayItems.length > 0 ? <h2 className="text-sm font-semibold text-white/75" data-testid="today-header">
+          {loc === "ko" ? "학습과 후속 확인" : "Learning and follow-up"}
+        </h2> : null}
         {todayItems.length === 0 && (announcementItems?.length ?? 0) === 0 ? (
           <button
             type="button"
@@ -480,7 +486,9 @@ export default function TodayHome({
             onClick={() => onNavigate?.(fallback.target)}
             className="flex flex-col gap-1 rounded-2xl border border-white/10 bg-white/[0.02] px-4 py-3 text-left"
           >
-            <span className="text-[0.9rem] leading-6 text-white/80">{openCount > 0 || reviews > 0 ? t.teamFollowUps : t.todayEmpty}</span>
+            <span className="text-[0.9rem] leading-6 text-white/80" data-testid="today-header">
+              {openCount > 0 || reviews > 0 ? t.teamFollowUps : onOpenAnnouncement && announcementItems === null ? t.fallbackHeader : t.todayEmpty}
+            </span>
             <span className="text-[0.85rem] leading-6 text-white/60">{fallback.body}</span>
             <span data-testid="today-empty-cta" className="mt-1 self-start rounded-lg border border-[#C9A66B]/45 bg-[#C9A66B]/10 px-3 py-1.5 text-[0.8rem] font-medium text-[#E5B769]">
               {fallback.cta}
@@ -656,52 +664,33 @@ export default function TodayHome({
         </div>
       ) : null}
 
-      {/*
-        SOMEBODY IS WAITING ON THIS PERSON (Slice A1).
+      <TrackingSent compact locale={loc} refreshKey={refreshKey} focusRequest={announcementFocus?.role === "host" ? announcementFocus : null} />
 
-        Placed above Saved for later and below everything owed, because it is neither: a colleague
-        explicitly asked THEM something and is waiting for an answer. It renders nothing when there
-        is nothing to answer — unlike Saved for later, this is not a durable destination, it is a
-        queue that should be empty most days.
-
-        It carries no count and no badge. The obligation is to the person who asked, not to a number.
-      */}
-      <NeedsYourResponse locale={loc} refreshKey={refreshKey} focusRequest={announcementFocus?.role === "recipient" ? announcementFocus : null} onOpenItems={setAnnouncementItems} />
-
-      {/*
-        WHAT THIS PERSON ASKED OF OTHERS — placed directly after what others asked of them.
-
-        The two are the same relationship seen from opposite ends, so they belong together: answer
-        what you were asked, then see what you are still waiting on. It renders nothing unless this
-        person has actually tracked something, so for everyone else Today is unchanged.
-
-        Closes a measured gap: a real Track wrote correctly in Teams and the Host could not find it
-        anywhere in BTY, because the owner-scoped route that serves this had no caller.
-      */}
-      <TrackingSent locale={loc} refreshKey={refreshKey} focusRequest={announcementFocus?.role === "host" ? announcementFocus : null} />
-
-      {/*
-        A DIFFERENT CATEGORY OF THING, PLACED LAST.
-
-        Everything above this line is something the person owes, is due, or must attend to. This is
-        not. It sits at the bottom of Today, outside every section whose semantics mean due /
-        required / commitment / reminder / action-status, as its own quiet destination.
-
-        ALWAYS VISIBLE, and never counted. It is a durable place, so it should not appear and vanish
-        with its contents — but a number here would turn "things I chose not to lose" into a backlog
-        to drive down, which is the one thing this object must never become. No count, no badge, no
-        urgency colour: the same neutral surface as the row above, and nothing that reads as owed.
-      */}
+      {/* Saved inventory is independent of Today's open-work count. */}
       {onOpenSaved ? (
         <button
           type="button"
           data-testid="today-saved-entry"
           onClick={onOpenSaved}
-          className="flex flex-col gap-1 rounded-2xl border border-white/10 bg-white/[0.02] px-4 py-3 text-left"
+          className="flex min-h-14 items-center justify-between gap-4 border-t border-white/10 px-1 py-3 text-left"
         >
-          <span className="text-[0.8rem] text-white/70">{t.savedForLater}</span>
-          <span className="text-[0.72rem] leading-5 text-white/55">{t.savedForLaterSub}</span>
+          <span className="flex min-w-0 flex-col gap-1">
+            <span className="flex flex-wrap items-center gap-2 text-base font-semibold text-white">
+              {t.savedForLater}
+              {savedSummary ? <span data-testid="today-saved-count" className="rounded-lg bg-white/10 px-2 py-0.5 text-xs tabular-nums text-white/75">{savedSummary.count}</span> : null}
+            </span>
+            {nextReminder ? <span className="text-sm text-white/65">{loc === "ko" ? "다음 리마인더" : "Next reminder"} · {nextReminder}</span> : null}
+          </span>
+          <span aria-hidden="true" className="text-xl text-white/55">›</span>
         </button>
+      ) : null}
+
+      {yesterdayKnown ? (
+        <details className="border-t border-white/10 px-1 pt-3" data-testid="today-yesterday">
+          <summary className="min-h-11 cursor-pointer text-sm font-medium text-white/60">{t.yesterday}</summary>
+          <p className="text-sm leading-6 text-white/80" data-testid="today-yesterday-sentence">{yesterdaySummary.sentence}</p>
+          {yesterdaySummary.compact ? <span className="text-xs text-white/55" data-testid="today-yesterday-compact">{yesterdaySummary.compact}</span> : null}
+        </details>
       ) : null}
     </div>
   );

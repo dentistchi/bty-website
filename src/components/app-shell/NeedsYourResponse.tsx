@@ -53,6 +53,20 @@ type Item = Partial<TrackingEvidence> & {
 
 type Locale = "en" | "ko";
 
+function requestAction(item: Item) {
+  return recipientTodayAction({
+    response: item.response,
+    unreadCount: item.unreadCount,
+    hostAvailable: item.status === "closed" ? false : item.hostAvailable,
+    trackingEvidence: isTrackingMode(item.trackingMode) ? {
+      trackingMode: item.trackingMode,
+      openedAt: item.openedAt ?? null,
+      acknowledgedAt: item.acknowledgedAt ?? null,
+      responseSubmittedAt: item.responseSubmittedAt ?? null,
+    } : undefined,
+  });
+}
+
 const COPY = {
   en: {
     title: "Needs your response",
@@ -102,9 +116,11 @@ const COPY = {
   },
 } as const;
 
-export default function NeedsYourResponse({ locale, refreshKey, focusRequest, onOpenItems }: {
+export default function NeedsYourResponse({ locale, refreshKey, focusRequest, onOpenItems, onOpenRequest, onBack }: {
   locale: Locale; refreshKey?: number; focusRequest?: AnnouncementFocusRequest | null;
   onOpenItems?: (items: TrackingEvidence[] | null) => void;
+  onOpenRequest?: (announcementId: string) => void;
+  onBack?: () => void;
 }) {
   const t = COPY[locale];
   const [items, setItems] = useState<Item[] | null>(null);
@@ -113,6 +129,7 @@ export default function NeedsYourResponse({ locale, refreshKey, focusRequest, on
   const appliedFocus = useRef<string | null>(null);
   const focusKey = focusRequest ? `${focusRequest.announcementId}:${focusRequest.occurrence}` : null;
   const targetId = focusRequest?.announcementId;
+  const focused = Boolean(targetId && onBack);
   /**
    * ★ AN EMPTY LIST AND A FAILED REQUEST ARE NOT THE SAME THING (2026-09-02).
    *
@@ -184,7 +201,7 @@ export default function NeedsYourResponse({ locale, refreshKey, focusRequest, on
       if (target) visible.push(target);
     }
     setItems(visible);
-    onOpenItems?.(d.items.filter(it => isTrackingMode(it.trackingMode)).map(it => ({ trackingMode: it.trackingMode!, openedAt: it.openedAt ?? null, acknowledgedAt: it.acknowledgedAt ?? null, responseSubmittedAt: it.responseSubmittedAt ?? null })));
+    onOpenItems?.(d.items.filter(it => isTrackingMode(it.trackingMode) && it.status !== "closed" && it.hostAvailable !== false).map(it => ({ trackingMode: it.trackingMode!, openedAt: it.openedAt ?? null, acknowledgedAt: it.acknowledgedAt ?? null, responseSubmittedAt: it.responseSubmittedAt ?? null })));
     setLoadState("ready");
   }, [onOpenItems, targetId]);
 
@@ -268,9 +285,15 @@ export default function NeedsYourResponse({ locale, refreshKey, focusRequest, on
     [load],
   );
 
+  const back = focused ? <button type="button" onClick={onBack}
+    className="min-h-11 self-start text-sm font-medium text-white/80 hover:text-white">
+    <span aria-hidden="true">← </span>{locale === "ko" ? "오늘" : "Today"}
+  </button> : null;
+
   if (loadState === "error") {
     return (
       <section className="flex flex-col gap-2" data-testid="needs-your-response-error">
+        {back}
         <h2 className="text-xs font-medium uppercase tracking-[0.14em] text-white/55">{t.title}</h2>
         <p className="text-[0.8rem] text-white/60">{t.loadFailed}</p>
         <button
@@ -285,25 +308,49 @@ export default function NeedsYourResponse({ locale, refreshKey, focusRequest, on
   }
 
   // Nothing to answer is not a state worth a card — the lane simply is not there.
-  if (loadState === "loading" || !items || (items.length === 0 && !targetId)) return null;
+  if (loadState === "loading" || !items) {
+    return focused ? <section className="mx-auto flex w-full max-w-2xl flex-col gap-3" aria-busy="true">
+      {back}
+      <p role="status" className="text-sm text-white/65">{locale === "ko" ? "요청을 불러오고 있습니다…" : "Loading request…"}</p>
+    </section> : null;
+  }
+  if (items.length === 0 && !targetId) return null;
+
+  const selected = focused ? items.find(item => item.announcementId === targetId) : undefined;
+  const pendingCount = items.filter(item => !requestAction(item).removable).length;
+  const featuredId = onOpenRequest ? items.find(item => isTrackingMode(item.trackingMode) && requestAction(item).blocker === "needs_response")?.announcementId : undefined;
+  const visibleItems = focused ? (selected ? [selected] : []) : onOpenRequest ? [...items].sort((a, b) => {
+    const featuredFirst = Number(b.announcementId === featuredId) - Number(a.announcementId === featuredId);
+    return featuredFirst || Number(requestAction(a).removable) - Number(requestAction(b).removable);
+  }) : items;
 
   return (
-    <section className="flex flex-col gap-3" data-testid="needs-your-response">
-      <h2 className="text-xs font-medium uppercase tracking-[0.14em] text-white/55">{items.some(it => isTrackingMode(it.trackingMode)) ? (locale === "ko" ? "공지" : "Announcements") : t.title}</h2>
+    <section className={focused ? "mx-auto flex w-full max-w-2xl flex-col gap-3" : "flex flex-col gap-3"} data-testid="needs-your-response">
+      {focused ? (selected && isTrackingMode(selected.trackingMode) ? null : back) : (
+        <h2 className={onOpenRequest ? "text-base font-semibold text-white/80" : "text-xs font-medium uppercase tracking-[0.14em] text-white/55"}>
+          {onOpenRequest ? (pendingCount > 0
+            ? (locale === "ko" ? `내가 할 일 ${pendingCount}` : `${pendingCount} ${pendingCount === 1 ? "request needs" : "requests need"} you`)
+            : (locale === "ko" ? "받은 요청" : "Received requests"))
+            : items.some(it => isTrackingMode(it.trackingMode)) ? (locale === "ko" ? "공지" : "Announcements") : t.title}
+        </h2>
+      )}
 
       {targetId && !items.some(it => it.announcementId === targetId) ? <p role="status" data-testid="announcement-unavailable">
         {locale === "ko" ? "이 요청을 열 수 없습니다. 계정과 요청을 확인해 주세요." : "This request isn't available for this account."}
       </p> : null}
-      {items.map((it) => {
+      {visibleItems.map((it) => {
         if (isTrackingMode(it.trackingMode)) {
           const evidence = { trackingMode: it.trackingMode, openedAt: it.openedAt ?? null,
             acknowledgedAt: it.acknowledgedAt ?? null, responseSubmittedAt: it.responseSubmittedAt ?? null };
           const action = recipientTodayAction({ response: it.response, unreadCount: it.unreadCount,
             hostAvailable: it.hostAvailable, trackingEvidence: evidence });
-          return <div key={it.announcementId} className="flex flex-col gap-1">
+          return <div key={it.announcementId} className="flex flex-col gap-1" data-testid="announcement-request">
             <AnnouncementEvidenceCard item={{ ...it, ...evidence }} locale={locale} onChanged={load}
-              focusKey={it.announcementId === targetId ? focusKey : null} />
-            {action.removable ? <button type="button" disabled={removing === it.recipientId}
+              focusKey={it.announcementId === targetId ? focusKey : null}
+              onOpen={!focused && onOpenRequest ? () => onOpenRequest(it.announcementId) : undefined}
+              onBack={focused ? onBack : undefined}
+              featured={it.announcementId === featuredId} />
+            {!focused && action.removable ? <button type="button" disabled={removing === it.recipientId}
               data-testid="announcement-remove" className="min-h-11 self-end px-2 text-xs text-white/55 hover:text-white/80 disabled:opacity-50"
               onClick={() => void removeFromToday(it.recipientId)}>
               {locale === "ko" ? "오늘에서 치우기" : "Remove from Today"}

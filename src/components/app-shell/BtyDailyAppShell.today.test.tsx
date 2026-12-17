@@ -535,10 +535,7 @@ describe("app-shell Today suggested-door transition-in (Arrival Warmth STEP 3)",
   });
 });
 
-// APP SHELL + TODAY SIMPLIFICATION V1: the whole shell renders greeting → TodayHome (the calm
-// hierarchy: Better Than Yesterday header · measured yesterday · ONE primary action · attention ·
-// Show everything). The detailed projections (TodayPersonalBrief) are collapsed by default and
-// revealed only under "Show everything". The old relationship/commitment presentation stays gone.
+// The shell shows Today before its action content, with measured yesterday activity disclosed below.
 describe("app-shell Today — simplified hierarchy (App Shell V1)", () => {
   type BriefDto = { yesterdayObservation: string; todaySuggestion: string } | null;
   function stubShellFetch(over: { brief?: BriefDto; reminders?: unknown[]; yesterdayReturned?: boolean } = {}) {
@@ -604,13 +601,18 @@ describe("app-shell Today — simplified hierarchy (App Shell V1)", () => {
     for (const s of OLD_TODAY_STRINGS) expect(container.textContent).not.toContain(s);
   });
 
-  it("shows the Better Than Yesterday header + a yesterday summary in the first viewport", async () => {
+  it("shows the Today heading and keeps measured yesterday activity below the actions", async () => {
     stubShellFetch({ reminders: [], yesterdayReturned: true });
     render(<BtyDailyAppShell locale="en" />);
     await screen.findByText("Learn");
-    expect(await screen.findByTestId("today-header")).toBeTruthy();
-    const yesterday = await screen.findByTestId("today-yesterday");
-    await waitFor(() => expect(yesterday.textContent).toContain("You showed up yesterday."));
+    expect(await screen.findByRole("heading", { level: 1, name: "Today" })).toBeTruthy();
+    const actions = await screen.findByTestId("today-header");
+    const yesterday = await screen.findByTestId<HTMLDetailsElement>("today-yesterday");
+    expect(actions.compareDocumentPosition(yesterday) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(yesterday.open).toBe(false);
+    fireEvent.click(screen.getByText("Yesterday"));
+    expect(yesterday.open).toBe(true);
+    expect(yesterday.textContent).toContain("You showed up yesterday.");
   });
 
   it("Today is ONE canonical action list (1–3 shown, direct deep links preserved)", async () => {
