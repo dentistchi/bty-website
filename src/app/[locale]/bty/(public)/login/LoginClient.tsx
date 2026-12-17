@@ -7,6 +7,7 @@ import { restoreNativeSession } from "@/lib/native/durableSession";
 import { restoreWebSession } from "@/lib/auth/webSessionRestore";
 import { userMessageForOAuthCallbackError } from "@/lib/auth/oauth-callback-error-messages";
 import { sanitizeNextForRedirect } from "@/lib/auth/sanitize-next-for-redirect";
+import { REVIEW_DEMO_PATH } from "@/domain/review-demo/entry";
 
 function decodeError(raw: string | undefined): string | undefined {
   if (!raw || typeof raw !== "string") return undefined;
@@ -57,7 +58,10 @@ export default function LoginClient({
   // produced another "You shared some Google Account data with BTY" email. `restoreWebSession`
   // is the web twin: same existing `POST /api/auth/session` bridge, same outcome, no new store.
   const [nativeRestoring, setNativeRestoring] = useState(false);
+  const [showReviewDemo, setShowReviewDemo] = useState(false);
   useEffect(() => {
+    const native = isNative();
+    setShowReviewDemo(native);
     // On a deliberate account switch, NEVER auto-restore — on EITHER platform. The whole meaning
     // of `?switch=1` is "do not silently return me to the previous account", and a restore here
     // would do exactly that before the chooser was ever shown.
@@ -66,7 +70,7 @@ export default function LoginClient({
     setNativeRestoring(true);
     void (async () => {
       // Native rebuilds from the iOS Keychain; web from the Supabase client's persisted session.
-      const ok = isNative() ? await restoreNativeSession() : await restoreWebSession();
+      const ok = native ? await restoreNativeSession() : await restoreWebSession();
       if (cancelled) return;
       if (ok) window.location.assign(next); // cookie re-seated → back to the app route
       else setNativeRestoring(false); // no usable session → fall through to the login form
@@ -102,6 +106,15 @@ export default function LoginClient({
         initialError={initialError}
         forceAccountSelection={accountSwitch}
       />
+      {/* A document navigation also leaves the authenticated providers behind. */}
+      {showReviewDemo ? (
+        <a
+          href={`${REVIEW_DEMO_PATH}?lang=${locale}`}
+          className="inline-flex min-h-11 items-center px-3 text-sm font-medium text-[#E4C28B] underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4"
+        >
+          {locale === "ko" ? "심사용 데모 열기" : "Open App Review Demo"}
+        </a>
+      ) : null}
     </div>
   );
 }
