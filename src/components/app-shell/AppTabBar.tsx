@@ -64,7 +64,7 @@ export default function AppTabBar({
       aria-label="App navigation"
       className="shrink-0 border-t border-white/10 bg-[#0B1F3AF2] backdrop-blur-md pb-[max(0.5rem,env(safe-area-inset-bottom))]"
     >
-      <div className="grid auto-cols-fr grid-flow-col">
+      <div className={tabs === TAB_ORDER ? "grid grid-cols-4" : "grid auto-cols-fr grid-flow-col"}>
         {tabs.map((key) => {
           const isActive = key === active;
           return (

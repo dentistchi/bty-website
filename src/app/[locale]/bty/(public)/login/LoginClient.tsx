@@ -60,8 +60,6 @@ export default function LoginClient({
   const [nativeRestoring, setNativeRestoring] = useState(false);
   const [showReviewDemo, setShowReviewDemo] = useState(false);
   useEffect(() => {
-    const native = isNative();
-    setShowReviewDemo(native);
     // On a deliberate account switch, NEVER auto-restore — on EITHER platform. The whole meaning
     // of `?switch=1` is "do not silently return me to the previous account", and a restore here
     // would do exactly that before the chooser was ever shown.
@@ -70,7 +68,7 @@ export default function LoginClient({
     setNativeRestoring(true);
     void (async () => {
       // Native rebuilds from the iOS Keychain; web from the Supabase client's persisted session.
-      const ok = native ? await restoreNativeSession() : await restoreWebSession();
+      const ok = isNative() ? await restoreNativeSession() : await restoreWebSession();
       if (cancelled) return;
       if (ok) window.location.assign(next); // cookie re-seated → back to the app route
       else setNativeRestoring(false); // no usable session → fall through to the login form
@@ -79,6 +77,10 @@ export default function LoginClient({
       cancelled = true;
     };
   }, [next, accountSwitch]);
+
+  useEffect(() => {
+    setShowReviewDemo(isNative());
+  }, []);
 
   if (nativeRestoring) {
     return (
